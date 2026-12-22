@@ -1,0 +1,6 @@
+node_modules/
+check/*
+!check/live.cjs
+!check/movie.cjs
+*.blend1
+*.mp4
