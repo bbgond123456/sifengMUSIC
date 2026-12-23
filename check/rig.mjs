@@ -63,6 +63,16 @@ let fingers=Infinity
 let groundError=0,pivotRadius=0,clearance=Infinity
 const fps=60
 const head=scene.getObjectByName("Head"),rest=head.quaternion.clone()
+// Measure drift relative to the skull, independently of the neck pose.
+const face=[],chin=[],headIndex=bones.indexOf(head)
+for(let i=0;i<pos.count;i++){
+ const y=pos.getY(i),z=pos.getZ(i)
+ if(y>=1.542&&z>.106&&y<1.60)chin.push(i)
+ if(y>=1.611||y>=1.542&&z>.106)face.push(i)
+}
+assert.ok(chin.length>50&&face.length>500)
+const skull=new Vector3()
+let maxDrift=0
 for(let frame=0;frame<=18*fps;frame++){
  mixer.setTime(frame/fps)
  scene.updateMatrixWorld(true)
@@ -74,6 +84,14 @@ for(let frame=0;frame<=18*fps;frame++){
    peaks[name]=Math.max(peaks[name]??0,degrees)
   }
   prev.set(name,q.clone())
+ }
+ if(frame%6===0||[907,995,1053].includes(frame)){
+  for(const i of face){
+   skull.fromBufferAttribute(pos,i).applyMatrix4(body.bindMatrix)
+    .applyMatrix4(body.skeleton.boneInverses[headIndex]).applyMatrix4(head.matrixWorld)
+   body.getVertexPosition(i,v).applyMatrix4(body.matrixWorld)
+   maxDrift=Math.max(maxDrift,v.distanceTo(skull))
+  }
  }
  if(frame===0)rest.copy(head.quaternion)
  if(frame===8)assert.ok(head.quaternion.angleTo(rest)>.11,'Missing landing nod')
@@ -97,3 +115,5 @@ assert.ok(pivotRadius<.01,'Pirouette slid off centre')
 assert.ok(clearance>.2,'Free foot dropped on single-leg landing')
 assert.ok(fingers>.012&&fingers<.15,'Check fingertips in high fifth')
 assert.ok(Math.abs(turns[4]-360)<1&&Math.abs(turns[12]-720)<1,'Missing pirouette rotation')
+console.log('Face vertices',face.length,'chin',chin.length,'max drift',maxDrift)
+assert.ok(maxDrift<.0001,'Facial geometry moves relative to the skull')

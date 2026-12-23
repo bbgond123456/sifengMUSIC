@@ -26,6 +26,30 @@ for obj in s.objects:
    toe.remove([v.index])
    groups['Thigh'+side].add([v.index],weight*(1-hip),'ADD')
    groups['Hips'].add([v.index],weight*hip,'ADD')
+# The chin sits below the head pivot. A height-only falloff leaves the
+# beard on the neck while the glasses turn with the skull. Follow the
+# underside of the jaw back to the ears in bind space (forward is -Y).
+body=s.objects['Sifeng']
+head=body.vertex_groups['Head']
+for v in body.data.vertices:
+ x,y,z=v.co
+ if z<1.535:continue
+ jaw=ease((-y+.22*abs(x)-.064)/.042)
+ skull=ease((z-1.552)/.059)
+ chin=ease((z-1.535)/.007)*jaw
+ # Keep the lateral collar out of the chin mask. Blend the jaw sides
+ # only above the shirt, where they meet the cheeks.
+ cheek=ease((z-1.547)/.032)*ease((-y+.46*abs(x)-.041)/.045)
+ rigid=max(skull,chin,cheek)
+ if rigid<=0:continue
+ # Preserve the source chest/neck ratio under the jaw. Equal positions
+ # use the same mask across UV seams and the separate beard surface.
+ if rigid>=1:
+  for g in list(group.group for group in v.groups):
+   body.vertex_groups[g].remove([v.index])
+ else:
+  for g in v.groups:g.weight*=1-rigid
+ head.add([v.index],rigid,'ADD')
 def rot(axis,x):return Q({'X':(1,0,0),'Y':(0,1,0),'Z':(0,0,1)}[axis],x)
 def aim(n,v):
  p=B[n].bone
