@@ -10,105 +10,173 @@ assert not a.animation_data and not any(p.constraints for p in a.pose.bones)
 B=a.pose.bones
 def ease(x):
  x=min(1,max(0,x));return x*x*(3-2*x)
+# The source binds some front jacket vertices to the toes. Transfer only
+# those stray weights into the local hip/thigh blend before baking.
+for obj in s.objects:
+ if obj.type!='MESH':continue
+ groups=obj.vertex_groups
+ for v in obj.data.vertices:
+  if v.co.z<.35:continue
+  for side in ['.L','.R']:
+   toe=groups.get('Toe'+side)
+   if not toe:continue
+   weight=next((g.weight for g in v.groups if g.group==toe.index),0)
+   if not weight:continue
+   hip=ease((v.co.z-.77)/.22)
+   toe.remove([v.index])
+   groups['Thigh'+side].add([v.index],weight*(1-hip),'ADD')
+   groups['Hips'].add([v.index],weight*hip,'ADD')
 def rot(axis,x):return Q({'X':(1,0,0),'Y':(0,1,0),'Z':(0,0,1)}[axis],x)
 def aim(n,v):
  p=B[n].bone
  return (p.tail_local-p.head_local).rotation_difference(V(v))
-names=['Stride','Stag','Whip','Turn','Fever','Listen','Ascend','Step']
+# Each phrase begins and ends in the same soft first position. Travel along
+# the track and the ballistic part of each jump are driven by the game.
+names=['Grand jete','Tour en l air','Arabesque','Attitude','Pirouette','Port de bras','Finale','Petit saute','Swan tuck','Developpe','Soubresaut',
+       'Reverse passe','Double pirouette','Curtain call']
 s.frame_end=1+60*len(names)
 last={}
 for f in range(s.frame_end):
  s.frame_set(f+1)
- clip=min(len(names)-1,f//60);u=(f-60*clip)/60
- if f%60==0 and f+1<s.frame_end:s.timeline_markers.new(names[clip],frame=f+1)
+ section=min(len(names)-1,f//60);u=(f-60*section)/60
+ # Bonus phrases share their takeoff and landing with the base jump.
+ clip={11:1,12:4,13:6}.get(section,section)
+ reverse=section==11
+ double=section==12
+ salute=section==13
+ if f%60==0 and f+1<s.frame_end:s.timeline_markers.new(names[section],frame=f+1)
  def ramp(x,y):return ease((u-x)/(y-x))
- t=ramp(.20,.92)
- air=ramp(.22,.54)*(1-ramp(.66,1))
- dip=ramp(0,.13)*(1-ramp(.14,.31))
- if clip in (4,5):air=sin(pi*u)**2;dip=0
- turn=2*pi*t if clip==3 else 2*pi*ease(u) if clip==4 else (-.55 if clip==2 else .32)*air
- if clip==0:
-  # Turn the pelvis toward travel. The leading knee rises before the heel swings through.
-  drive=ramp(.22,.53)*(1-ramp(.63,.96))
-  reach=ramp(.36,.67)*(1-ramp(.72,.96))
-  trail=ramp(.29,.61)*(1-ramp(.65,.98))
-  turn=.65*ramp(.22,.53)*(1-ramp(.67,.995))
+ def phrase(a,c,d,e):return ramp(a,c)*(1-ramp(d,e))
+ dip=phrase(0,.115,.12,.265)
+ air=phrase(.22,.54,.645,.99)
+ arms=phrase(.11,.49,.66,.99)
+ # Accents snap open, then hold the silhouette while the root keeps travelling.
+ if clip in (0,8,9):
+  air=phrase(.22,.46,.72,.99)
+  arms=phrase(.12,.45,.72,1)
+ # The shoulders initiate the takeoff. Delay the hips until the feet
+ # unload, then let the shoulders lead the return to the landing pose.
+ facing=[1.31,0,1.34,-1.22,0,0,1.36,.04,-.50,.48,-.86][clip]
+ turn=facing*phrase(.22,.51,.67,.99)
+ lead=facing*(phrase(.13,.45,.63,.96)-phrase(.22,.51,.67,.99))
+ spot=0
+ if clip in (1,6):
+  # Jump with the feet together. Spin the other way for the finale,
+  # opening into the split only after the face comes back into view.
+  finale=clip==6
+  air=phrase(.54,.72,.79,1) if finale else phrase(.2,.42,.76,.99)
+  arms=phrase(.08,.37,.79,1)
+  direction=-1 if finale or reverse else 1
+  end=.69 if finale else .97
+  phase=(u-.20)/(end-.20)
+  spin=direction*2*pi*ease(phase)
+  turn+=spin
+  lead+=direction*(.38*phrase(.08,.27,.29,.49)-.26*phrase(end-.22,end-.08,end-.06,end))
+  spot=max(-1.05,min(1.05,direction*2*pi*ease((phase-.29)/.42)-spin-lead))
+ elif clip==4:
+  air=phrase(.1,.31,.78,.98)
+  arms=phrase(.06,.3,.77,1)
+  # Spot twice on the long bridge, keeping the supporting toe planted.
+  if double:
+   turn=4*pi*ramp(.12,.90)
+   half=turn/(2*pi)
+   gaze=2*pi*(ease((half-.25)/.5)+ease((half-1.25)/.5))
+  else:
+   turn=2*pi*ramp(.22,.80)
+   gaze=2*pi*ramp(.395,.625)
+  spot=max(-1.05,min(1.05,gaze-turn))
+ elif clip==5:
+  air=arms=sin(pi*u)**2;dip=0;turn=-.27*air
  yaw=rot('Z',turn);D={}
  def put(n,q):
   p=B[n];r=p.bone.matrix_local.to_quaternion()
   l=r.inverted() @ (D.get(p.parent.name,Q()).inverted() if p.parent else Q()) @ q @ r
   if n in last and l.dot(last[n])<0:l.negate()
   last[n]=l.copy();p.rotation_quaternion=l;p.keyframe_insert('rotation_quaternion');D[n]=q
- put('Root',yaw)
- bend=.29+.55*dip-.25*air
- lean=[.18,-.22,-.42,.02,.03,.32,-.36,.14][clip]
- roll=[.04,.19,.43,-.06,.1,-.3,0,-.16][clip]
- chest=yaw@rot('X',.15+.42*dip+air*(lean-.15))@rot('Y',roll*air)
- if clip==0:chest=rot('Z',-.49*drive)@chest
- put('Hips',yaw)
- for n in ['Spine','Spine1','Chest']:put(n,chest)
- put('Neck',chest);put('Head',chest@rot('X',-.09-.23*dip-.24*air)@rot('Z',-.54*sin(turn)+.16*air))
+ put('Root',yaw);put('Hips',yaw)
+ twist=lead+[-.78,0,-.14,.17,0,.14,-.81,-.06,.14,.12,.12][clip]*air
+ lean=[-.1,-.1,.48,-.11,0,-.06,-.11,0,.04,.01,-.05][clip]*air+.09*dip
+ tilt=[-.06,0,-.09,.25,0,-.12,0,.04,0,-.31,.06][clip]*air
+ bow=phrase(.57,.75,.79,1) if salute else 0
+ lean+=.31*bow
+ tilt-=.24*bow
+ def spine(t):return yaw@rot('Z',twist*t)@rot('X',lean*t)@rot('Y',tilt*t)
+ for n,t in [('Spine',.34),('Spine1',.7),('Chest',1)]:put(n,spine(t))
+ chest=spine(1)
+ put('Neck',chest@rot('Z',spot*.38))
+ # Look straight into the camera mid-split. A delayed head tilt punctuates
+ # the swan tuck while the torso stays stiff.
+ glance=[-.61,0,-.51,.46,0,.11,-.64,-.11,.37,-.32,.34][clip]*air
+ cock=phrase(.35,.48,.68,.91)*(.42 if clip==8 else -.28 if clip==3 else 0)
+ put('Head',chest@rot('Z',spot+glance)@rot('Y',cock)@rot('X',-.08-.56*lean-.09*air))
  for i,k in [(1,'.L'),(-1,'.R')]:
   put('Shoulder'+k,chest)
-  raised=(i*.55,-.13,1);wide=(i,-.17,.08)
-  up,fore=[
-   ((.18,-.87,.53),(-.13,-.79,.68)) if i==1 else ((-.61,.83,-.25),(-.45,.91,.05)),
-   ((i*.6,-.22,1),(-i*.6,-.14,1)),
-   ((i,-.17,.92*i),(i,-.12,.8*i)),
-   ((i*.31,-1,-.12),(-i,-.36,.38)),
-   (raised,(-i*.5,-.28,1)),
-   ((.88,-.46,-.34),(-.55,-.12,1)) if i==1 else ((-.7,-.18,-.8),(.16,-.65,-.5)),
-   (raised,(.27*i,-.14,1)),
-   (wide,wide)][clip]
-  def arm(n,base,target):
-   swing=ramp(.18,.55)*(1-ramp(.68,.99)) if clip==0 else air
-   v=V(base).lerp(V(target),swing)
-   put(n+k,yaw@aim(n+k,v))
-  arm('UpperArm',(i,-.24+.85*dip,-.46-.29*dip),up)
-  arm('Forearm',(i,-.28+.69*dip,-.18-.39*dip),fore)
-  arm('Hand',(i,-.2,-.27),fore)
-  if clip==0:
-   # Absolute angles in the sagittal plane. Preserve a soft knee at full reach.
-   if i==1:
-    hip=-bend-1.42*drive
-    shin=bend+.32*drive-1.02*reach
-    ankle=.42*drive-.58*reach
-   else:
-    hip=-bend+.49*trail
-    shin=bend+1.36*trail
-    ankle=1.59*trail
-   for n,theta in [('Thigh',hip),('Shin',shin)]:
-    v=V((i*(.013+.04*air),sin(theta),-cos(theta)))
-    put(n+k,yaw@aim(n+k,v))
-   foot=yaw@rot('X',ankle)
-   put('Foot'+k,foot);put('Toe'+k,foot)
-   continue
-  leg,shin=[
-   None,
-   ((.8,-.7,.12),(-.77,.54,-.38)) if i==1 else ((-.64,.35,-.8),(-.78,.63,-.65)),
-   ((.43,-1,.46),(.22,-1,.4)) if i==1 else ((-.23,.5,-1),(-.2,.74,-1)),
-   ((.71,-.73,-.09),(-.6,.58,-.68)) if i==1 else ((0,0,-1),(0,0,-1)),
-   ((.69,-.68,-.24),(-.58,.51,-.7)) if i==1 else ((0,0,-1),(0,0,-1)),
-   ((i*.11,-.4,-1),(i*.02,.4,-1)),
-   ((i*.38,.18,-1),(i*.48,.6,-1)),
-   ((i*.45,-.94,-.19),(-i*.42,.44,-.8)) if i<0 else ((0,0,-1),(0,0,-1))][clip]
-  for n,target,d in [('Thigh',leg,-1),('Shin',shin,1)]:
-   v=V((.013*i,d*sin(bend),-cos(bend))).lerp(V(target).normalized(),air)
-   put(n+k,yaw@aim(n+k,v))
-  ft=yaw@rot('X',air*(0 if clip==5 or (clip==4 and i==-1) else .95))
-  put('Foot'+k,ft);put('Toe'+k,ft)
- # Solve root offset from planted ankle after posing, travel is owned by the game.
- p=B['Root'];p.location=(0,0,0);b.context.view_layer.update()
- ankle=B['Foot.R'].head
- h=.101-ankle.z
- x=y=0
+  # Curved port de bras. The wrist follows the elbow, then softens.
+  second=((i,-.12,-.07),(.9*i,-.46,-.25),(.92*i,-.31,-.24))
+  high=((i*.41,-.26,.88),(-i*.57,-.07,.85),(-i*.95,.03,.34))
+  first=((i*.61,-.8,-.35),(-i*.71,-.71,.25),(-i*.99,-.1,.16))
+  reach=((.15*i,-1,.25),(.08*i,-1,.15),(-.06*i,-1,.09))
+  back=((i*.8,.6,.02),(i*.73,.59,-.15),(i*.73,.47,-.25))
+  # High elbows and limp wrists make an intentionally solemn little swan.
+  wing=((i,-.15,.56),(.71*i,-.41,-.66),(.08*i,-.17,-1))
+  waist=((i*.53,-.05,-.86),(-i*.56,-.46,-.65),(-i*.64,-.08,-.7))
+  diagonal=((i*.62,-.18,.92),(i*.51,-.12,.94),(i*.42,-.13,.97))
+  target=[back if i<0 else reach,high,reach if i>0 else back,
+          high if i>0 else waist,first,high if i<0 else second,high,wing,
+          wing,diagonal if i<0 else second,high][clip]
+  if reverse and i<0:target=first
+  if double:target=high
+  # A tiny bow with one hand over the heart, then fling the other arm up.
+  if salute:
+   flourish=diagonal if i<0 else ((.56,-.41,-.8),(-.84,-.19,.52),(-.89,.15,.34))
+   target=[V(v).lerp(V(w),bow) for v,w in zip(high,flourish)]
+  for j,n in enumerate(['UpperArm','Forearm','Hand']):
+   base=V([(i*.82,-.36,-.64),(i*.38,-.81,-.58),(-i*.29,-.83,-.39)][j])
+   base=base.lerp(V(first[j]),dip*.49)
+   # Raise high arms through second position, clear of the face.
+   if target==high:base=base.lerp(V(second[j]),sin(pi*arms))
+   v=base.normalized().lerp(V(target[j]).normalized(),arms)
+   flap=.32*sin((u-.34)*pi*5)*arms if target==wing else 0
+   put(n+k,chest@rot('Y',i*flap)@aim(n+k,v))
+  # Absolute leg angles in a turned-out sagittal plane. Knee and toe
+  # share the same heading. Point the toe as the leg lengthens.
+  bend=.11+(.31 if clip==7 else .66 if clip in (0,8) else .49)*dip
+  out=.67*i
+  thigh,shin,point=-bend,bend,0
+  if clip!=5:
+   if clip in (0,6):pose=(-1.59,-1.56,-.34,.09) if i==1 else (1.47,1.51,2.63,-.1)
+   elif clip==8:pose=(-1.52,1.16,1.57,1.34*i)
+   elif clip==9 and i==1:pose=(-1.97,-1.91,-.76,1.42)
+   elif clip==2:pose=(-.06,-.035,1.09,.20) if i==1 else (1.08,1.14,2.09,-.15)
+   elif (clip in (3,4) or reverse) and i==1:pose=(-1.29,.93,1.21,1.22)
+   elif clip==4:pose=(0,0,.83,-.33)
+   elif clip==7:pose=(-.03,.015,.79,i*.61)
+   else:pose=(0,.025,1.13,i*.39)
+   thigh+=(pose[0]-thigh)*air;shin+=(pose[1]-shin)*air
+   point=pose[2]*air;out+=(pose[3]-out)*air
+  if clip==6:
+   # Keep the legs extended and toes pointed during the turn.
+   point+=1.08*phrase(.2,.36,.54,.72)
+  heading=yaw@rot('Z',out)
+  # Close the heels on the straight jumps.
+  if clip in (1,7,10) and not reverse:heading=heading@rot('Y',i*.09*air)
+  for n,theta in [('Thigh',thigh),('Shin',shin)]:
+   put(n+k,heading@rot('X',theta)@aim(n+k,(0,0,-1)))
+  foot=heading@rot('X',point)
+  put('Foot'+k,foot);put('Toe'+k,foot)
+ # Ground the supporting foot through plié and pivot on the ball of
+ # the right foot in relevé. No vertical root correction in free flight.
+ root=B['Root'];root.location=(0,0,0);b.context.view_layer.update()
+ ankle=B['Foot.R'].head.copy()
+ delta=V((0,0,.101-ankle.z))
  if clip==4:
-  delta=V((-.107,0,0))-ankle;x,y=delta.x,delta.y
- elif clip!=5:h=(.101-ankle.z)*(1-air)
- p.location=p.bone.matrix_local.to_quaternion().inverted()@V((x,y,h))
- p.keyframe_insert('location')
-a.animation_data.action.name='Drop'
+  ball=B['Toe.R'].head.copy()
+  support=ball+(ball-ankle)*.39
+  delta=delta.lerp(V((0,0,.02))-support,air)
+ elif clip!=5:delta*=1-air
+ root.location=root.bone.matrix_local.to_quaternion().inverted()@delta
+ root.keyframe_insert('location')
+a.animation_data.action.name='Ballet'
 s.frame_set(1)
-b.ops.wm.save_as_mainfile(filepath=os.path.abspath('Drop.blend'))
+b.ops.wm.save_as_mainfile(filepath=os.path.abspath('Drop.blend'),compress=True)
 b.ops.export_scene.gltf(filepath=os.path.abspath('../assets/drop.glb'),export_animation_mode='ACTIVE_ACTIONS',export_force_sampling=True,export_frame_range=True)
-

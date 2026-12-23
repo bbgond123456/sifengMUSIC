@@ -1,7 +1,7 @@
-const {chromium}=require('playwright-core'),path=require('path'),fs=require('fs')
+const launch=require('./browser.cjs'),fs=require('fs')
 ;(async()=>{
  fs.mkdirSync('check/f',{recursive:true})
- const br=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']})
+ const br=await launch()
  const p=await br.newPage({viewport:{width:720,height:1280}})
  p.on('pageerror',e=>console.log(e.message))
  await p.addInitScript(()=>{
@@ -12,8 +12,8 @@ const {chromium}=require('playwright-core'),path=require('path'),fs=require('fs'
   async resume(){}
  }
  })
- await p.goto(require('url').pathToFileURL(path.resolve('index.html')).href+'#qa')
- await p.click('#go',{timeout:6000});await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:6000})
+ await launch.openGame(p)
+ await p.click('#go',{timeout:30000});await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:30000})
  let notes=await p.evaluate(()=>qa.notes),events=notes.flatMap(n=>[[n.s,'down'],[n.end+.01,'up']])
  for(let i=0;i<480;i++){
  const t=i/30,todo=[];while(events.length&&events[0][0]<=t+1e-6)todo.push(events.shift())

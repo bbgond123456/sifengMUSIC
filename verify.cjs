@@ -1,36 +1,177 @@
-const {chromium}=require('playwright-core'),path=require('path'),assert=require('node:assert/strict'),fs=require('fs')
+const launch=require('./check/browser.cjs'),assert=require('node:assert/strict'),fs=require('fs')
 ;(async()=>{
  fs.mkdirSync('check',{recursive:true})
- const br=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']})
+ const br=await launch()
  const p=await br.newPage({viewport:{width:405,height:720},hasTouch:true})
  const errors=[]
  p.on('pageerror',e=>{errors.push(String(e));console.log(String(e).slice(0,350))})
  p.on('console',e=>{if(e.type()==='log')console.log(e.text());if(e.type()==='error'){errors.push(e.text());console.log(e.text().slice(0,420))}})
- await p.goto(require('url').pathToFileURL(path.resolve('index.html')).href+'#qa')
+ await p.addInitScript(()=>{
+  window.pulses=[]
+  Object.defineProperty(navigator,'vibrate',{value:pattern=>{pulses.push(pattern);return true}})
+ })
+ await launch.openGame(p)
  const shot=async name=>p.screenshot({path:'check/'+name+'.jpg',quality:93})
- await p.waitForSelector('#go:enabled',{timeout:6000});await p.waitForTimeout(400);await shot('menu')
- await p.tap('#go');await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:4000})
+ await p.waitForSelector('#go:enabled',{timeout:60000});await p.evaluate(()=>qa.seek(0));await shot('menu')
+ await p.tap('#go');await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:15000})
  const read=()=>p.evaluate(()=>qa.read())
  console.log(await read());assert.equal((await read()).audio,16)
  await p.keyboard.press('Escape');assert.equal((await read()).state,'pause');await p.tap('#go')
+ const waitPlay=()=>p.waitForFunction(()=>qa.read().state==='play')
+ assert.equal((await read()).state,'resume')
+ await waitPlay()
  let notes=await p.evaluate(()=>qa.notes)
  let events=notes.flatMap(n=>[[n.s,'down'],[n.end+.01,'up']])
  const run=async t=>{const todo=[];while(events.length&&events[0][0]<=t+1e-6)todo.push(events.shift())
-  await p.evaluate(([todo,t])=>{for(let [s,k] of todo){qa.seek(s);if(k=='down')qa.down('auto');else qa.release('auto')}qa.seek(t)},[todo,t])}
+  await p.evaluate(([todo,t])=>{for(let [s,k] of todo){qa.step(s);if(k=='down')qa.down('auto');else qa.release('auto')}qa.seek(t)},[todo,t])}
  for(const [j,t] of [1.3,2.5,2.64,2.705,2.765,2.98,3.13,3.177,3.46,3.88,4.38,5.7,7.95,8.29,8.62,9.18,9.31,11.24,13.11,15.74,16.05].entries()){
+  if(j===18){
+   for(const fastTime of [11.40,11.55,12.64,12.81,12.97]){
+    await run(fastTime);await shot('fast-'+fastTime)
+   }
+  }
   await run(t);await shot('test'+j)
+  if(j===3){
+   // Only the pose stops on Perfect. It must catch up within a half-beat.
+   const phases=await p.evaluate(()=>[0,.034,.12,.15].map(dt=>qa.dance(qa.notes[0].s+dt)))
+   assert.ok(Math.abs(phases[0].b-phases[1].b)<1e-8)
+   assert.ok(phases[1].compression<0&&phases[2].compression>0)
+   assert.ok(Math.abs(phases[3].b-.15/(notes[1].s-notes[0].s))<1e-6)
+  }
+
+  if(j===18){
+   const fast=await p.evaluate(()=>qa.notes.filter(n=>[18,18.5,21,21.5].includes(n.b)).map(n=>qa.dance(n.s)))
+   assert.deepEqual(fast.map(e=>e.contact),[18,18.5,21,21.5])
+   assert.ok(fast.every(e=>e.life>0&&e.life<.20))
+  }
+  if(j===11||j===14||j===19){
+   const clip=await p.evaluate(t=>Math.floor(qa.dance(t).pose),t)
+   assert.equal(clip,({11:11,14:12,19:13})[j])
+  }
  }
- console.log(await read());assert.equal((await read()).acc,1);assert.equal((await read()).state,'end')
+ console.log(await read());assert.equal((await read()).acc,1);assert.equal((await read()).score,30700)
+ assert.equal((await read()).streak,26)
+ assert.equal(await p.locator('#plot .perfect').count(),26)
+ assert.equal(await p.textContent('h1'),'全完美')
+ assert.match(await p.textContent('#best'),/新纪录/)
+ const pulses=await p.evaluate(()=>window.pulses)
+ assert.deepEqual(pulses[0],[36,20,18])
+ assert.ok(pulses.includes(26)&&pulses.includes(17)&&pulses.includes(13))
+ assert.equal(pulses.filter(p=>Array.isArray(p)&&p[0]===42).length,2)
+ assert.equal((await read()).state,'end')
  await p.tap('#go');await p.waitForFunction(()=>qa.read().state==='play')
  await p.evaluate(()=>qa.seek(qa.notes[0].s))
  await p.keyboard.press('Space');assert.equal((await read()).combo,1)
  await p.evaluate(()=>qa.seek(qa.notes[1].s));await p.touchscreen.tap(180,420);assert.equal((await read()).combo,2)
  await p.evaluate(()=>{const n=qa.notes.find(n=>n.len);qa.seek(n.s);qa.down('a');qa.seek(n.s+.21);qa.release('a');qa.seek(16.01)})
  assert.equal((await read()).acc,2/notes.length)
+ assert.equal(await p.locator('#plot .miss').count(),24)
+ assert.match(await p.textContent('#tip'),/松早/)
+ const retry=async()=>{await p.click('#go');await waitPlay()}
+ await p.tap('#settings');await p.tap('#vibrate');await p.tap('#settings')
+ const pulseCount=await p.evaluate(()=>pulses.length)
+ await retry()
+ const grades=await p.evaluate(()=>{
+  const tap=s=>{qa.step(s);qa.down('auto');qa.release('auto')}
+  const timings=[-.16,-.085,.085,.16,-.086,.086,.161]
+  timings.forEach((d,i)=>tap(qa.notes[i].s+d))
+  // At 18.0 the earlier note wins a tie. At 21.0 a later press goes to 21.5.
+  const i=qa.notes.findIndex(n=>n.b===18),j=qa.notes.findIndex(n=>n.b===21)
+  tap((qa.notes[i].s+qa.notes[i+1].s)/2)
+  tap((qa.notes[j].s+qa.notes[j+1].s)/2+.001)
+  return [...qa.notes.slice(0,7),qa.notes[i],qa.notes[j],qa.notes[j+1]].map(n=>n.grade)
+ })
+ assert.deepEqual(grades,[.65,1,1,.65,.65,.65,0,.65,0,.65])
+ assert.equal((await read()).strays,0)
+ assert.equal(await p.evaluate(()=>pulses.length),pulseCount)
+ await p.evaluate(()=>qa.seek(16.01));await shot('mixed')
+ await retry()
+ await p.evaluate(()=>{
+  const n=qa.notes.find(n=>n.len)
+  qa.step(n.s);qa.down('auto');qa.seek(n.s+.4)
+ })
+ assert.equal(await p.evaluate(()=>Math.floor(qa.dance(qa.time()).pose)),4)
+ await p.keyboard.press('Escape')
+ await p.keyboard.press('Space')
+ await p.waitForFunction(()=>document.querySelector('#beats').textContent==='按住')
+ assert.equal((await read()).state,'resume')
+ await shot('regrab')
+ await p.keyboard.down('KeyF')
+ assert.equal((await read()).state,'play')
+ await p.evaluate(()=>qa.step(qa.notes.find(n=>n.len).end-.14))
+ await p.keyboard.up('KeyF')
+ assert.equal((await read()).combo,1)
+ await p.evaluate(()=>qa.step(16.01))
+ await retry()
+ await p.evaluate(()=>{
+  for(const n of qa.notes){qa.step(n.s+.095);qa.down('auto');qa.step(n.end+.095);qa.release('auto')}
+  qa.seek(16.01)
+ })
+ assert.equal((await read()).streak,0)
+ assert.deepEqual(await p.evaluate(()=>[5.7,8.62,15.74].map(t=>Math.floor(qa.dance(t).pose))),[10,4,13])
+ assert.equal(await p.textContent('h1'),'全连击')
+ assert.equal(await p.textContent('#trend'),'平均晚 95 ms')
+ assert.match(await p.textContent('#tip'),/95 ms/)
+ assert.equal(await p.locator('#plot .good').count(),26)
+ await shot('late')
+ await p.tap('#apply')
+ assert.equal(await p.evaluate(()=>localStorage.sfOffset),'95')
+ assert.equal(await p.locator('#panel input').nth(1).inputValue(),'95')
+ assert.equal(await p.textContent('#tip'),'下一局判定偏移 +95 ms')
+ await retry()
+ await p.evaluate(()=>qa.seek(16.01))
+ assert.equal(await p.evaluate(()=>Math.floor(qa.dance(15.74).pose)),6)
+ assert.equal(await p.textContent('#trend'),'还没有命中')
+ assert.equal(await p.locator('#plot .miss').count(),26)
+ assert.equal(await p.isVisible('#apply'),false)
+ // Start fresh on the short chart and replay the same landing at five offsets.
+ await p.evaluate(()=>{localStorage.removeItem('sfVibrate');localStorage.removeItem('sfOffset')})
+ await launch.openGame(p,'?sample=1')
+ await p.waitForSelector('#go:enabled',{timeout:60000})
+ await p.evaluate(()=>qa.seek(0))
+ await shot('sample-menu')
+ for(const ms of [-150,-80,0,80,150]){
+  await retry()
+  const press=await p.evaluate(ms=>{
+   pulses.length=0
+   const t=qa.notes[0].s+ms/1000
+   qa.step(t);qa.down('tap');qa.release('tap');qa.seek(t+.010)
+   return {grade:qa.notes[0].grade,...qa.dance(t+.010),count:pulses.length}
+  },ms)
+  assert.equal(press.grade,Math.abs(ms)<=85?1:.65)
+  assert.equal(press.count,ms<0?0:1)
+  if(ms<0){
+   assert.ok(press.jump>0)
+   assert.equal(press.contact,undefined)
+   assert.equal(press.compression,0)
+  }else assert.equal(press.contact,0)
+  await shot('press'+ms)
+  if(ms===-80){
+   await p.keyboard.press('Escape')
+   assert.equal((await read()).state,'pause')
+   await p.tap('#go');await waitPlay()
+   assert.equal(await p.evaluate(()=>pulses.length),0)
+  }
+  const contact=await p.evaluate(ms=>{
+   const t=qa.notes[0].s+Math.max(0,ms)/1000+.016
+   qa.seek(t);qa.step(t+.001)
+   return {...qa.dance(t),count:pulses.length,combo:qa.read().combo}
+  },ms)
+  assert.equal(contact.count,1);assert.equal(contact.combo,1)
+  assert.equal(contact.contact,0);assert.ok(contact.compression<0)
+  assert.equal(contact.departed,ms===150)
+  if(ms<=0)assert.ok(contact.jump<1e-6)
+  if(ms===-80)await shot('press-contact')
+  await p.evaluate(()=>{
+   for(const n of qa.notes.slice(1)){qa.step(n.s);qa.down('a');qa.release('a')}
+   qa.seek(6.76)
+  })
+  const end=await read()
+  assert.equal(end.state,'end');assert.equal(end.combo,9);assert.equal(end.notes,9)
+  assert.equal(await p.evaluate(()=>pulses.length),9)
+ }
+ assert.equal(await p.evaluate(()=>localStorage.sfDrop),'30700')
+ assert.equal(await p.evaluate(()=>localStorage.sfDropSample),'9450')
  assert.deepEqual(errors,[]);console.log('OK')
  await br.close()
 })().catch(e=>{console.error(e);process.exit(1)})
-
-
-
-

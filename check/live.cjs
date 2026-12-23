@@ -1,9 +1,9 @@
-const {chromium}=require('playwright-core'),path=require('path')
+const launch=require('./browser.cjs')
 ;(async()=>{
- const br=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']})
+ const br=await launch()
  const p=await br.newPage({viewport:{width:390,height:844},hasTouch:true})
  p.on('pageerror',e=>console.log('err',e.message))
- await p.goto(require('url').pathToFileURL(path.resolve('index.html')).href+'#qa')
+ await launch.openGame(p)
  await p.waitForSelector('#go:enabled')
  await p.keyboard.press('Space');await p.waitForFunction(()=>window.qa?.read().state==='play')
  let result=await p.evaluate(()=>new Promise(resolve=>{
