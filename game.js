@@ -509,12 +509,32 @@ for(let j=0;j<12;j++){
  mesh(membrane,cap,black,0,.102);tor(membrane,.274,.015,gold,.18)
  drums3.push({p,membrane})
 }
+const coneDrive={value:0}
 if(studio){
  // Keep specular highlights on the brass, but let the cabinets fall into shadow.
  brass.color.set(0x71341c)
  coneMat.color.set(0x1a1121)
  black.color.set(0x100916)
  edge.color.set(0xbe773b)
+ // Engrave the cone in its local coordinates so the fine brass marks
+ // foreshorten with the speaker. All twelve share one beat envelope.
+ coneMat.onBeforeCompile=shader=>{
+  shader.uniforms.coneDrive=coneDrive
+  shader.vertexShader='varying vec2 coneXY;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+   '#include <begin_vertex>\n coneXY=position.xz;')
+  shader.fragmentShader='varying vec2 coneXY; uniform float coneDrive;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+   float radius=length(coneXY);
+   float aa=max(.003,fwidth(radius));
+   float angle=atan(coneXY.y,coneXY.x);
+   float engraving=cos(36.*angle);
+   float tick=smoothstep(.48,.9,engraving);
+   float start=.583-.045*step(.8,cos(12.*angle))-.04*coneDrive;
+   float mark=smoothstep(start-aa,start+aa,radius)*(1.-smoothstep(.647-aa,.647+aa,radius));
+   float ring=1.-smoothstep(.002,.006+aa,abs(radius-.416));
+   outgoingLight*=.93+.07*cos(175.*radius)*(1.-smoothstep(.01,.03,aa));
+   outgoingLight+=vec3(1.,.39,.095)*(.065+.35*coneDrive)*(tick*mark+.45*ring);
+   #include <opaque_fragment>`)
+ }
  S.fog=new T.Fog(0x391321,9.85,16.8)
 }
 const glow=add(S,new T.PointLight(0xffde75,0,4),0,0,0)
@@ -610,19 +630,26 @@ function environment(b,cycle,power,now,energy,charge){
  SKY.style.transform='translate('+2.2*sin(cycle*.28)+'%,'+(-1.2+1.2*cos(cycle*.44))+'%) scale('+(1.09+.084*sin(.16*cycle)**2+power*.1)+')'
  const brightness=studio?.75-.32*dark+.14*power+.09*change:.86-.45*dark+power*.75+energy*.18+charge*.1
  SKY.style.filter='brightness('+brightness+') saturate('+((studio?1.03:1.16)-dark*.64)+')'
+ if(studio){
+  const beat=floor(b)
+  coneDrive.value=state!=='menu'&&beat>=0&&beat<=lastBeat&&!reducedMotion.matches
+   ?flash*weight(beat)*Math.exp(-7*(b-beat)):0
+ }
  for(let [i,{p,membrane}] of drums3.entries()){
   let col=i%2?1:-1,phase=cycle*.26+(col===1?1.2:0)
   let z=-2.55+1.87*cos(phase)
   p.position.set(col*(3.28+.53*sin(phase)),((floor(i/2)*2.36+44-alt+col*.76)%14.16)-4.2,z)
   p.rotation.y=-col*(.54+.21*cos(phase));p.rotation.x=.03*sin(now)
   p.visible=p.position.y<8.4
-  membrane.position.y=.05+.14*power+(.074+energy*.14)*(1-dark)*Math.exp(-9*(b-floor(b)))
+  membrane.position.y=studio?.05+.19*coneDrive.value:.05+.14*power+(.074+energy*.14)*(1-dark)*Math.exp(-9*(b-floor(b)))
  }
  dust.rotation.y=-.15*cycle+now*.035;dust.position.y=-2*sin(cycle*.26)
  for(let i=0;i<96;i++){
   let a=i*74.31+cycle*.09+.06*now,r=3.2+sin(i*.38)
   dummy.position.set(r*sin(a),((i*3.751+60-alt-now*.24)%12)-3,r*cos(a))
-  dummy.scale.set(.34,i%7?1:2.2,.65);dummy.rotation.set(i+now,i*.3+now*1.21,i*.91)
+  dummy.scale.set(.34,i%7?1:2.2,.65)
+  if(studio)dummy.scale.multiplyScalar(1-smooth((dummy.position.z-1.1)/.9))
+  dummy.rotation.set(i+now,i*.3+now*1.21,i*.91)
   dummy.updateMatrix();shards.setMatrixAt(i,dummy.matrix)
  }
  shards.instanceMatrix.needsUpdate=true
@@ -740,8 +767,12 @@ function spring(event,sec){
  const rebound=sin(PI*cl((age-.089)/.096))
  return event.strength*(.063*rebound-.185*press)
 }
+// Level the ends of the studio bridge as each record moves under the
+// supporting toe. Use the same vertical offset for the deck and record.
+function bridgeLift(q){return -rise*q*(1-smooth((abs(q)-.42)/.6))}
 function padPos(b,cycle,sec){
  const p=loc(b-cycle)
+ if(studio&&layout.some(n=>n.b===b&&(n.len||n.tail)))p.y+=bridgeLift(b-cycle)
  p.y+=spring(bursts.findLast(e=>e.beat===b),sec)
  return p
 }
@@ -798,16 +829,26 @@ function frame(sec,ms){
  glow.intensity=menu?2.4:hold&&sec>=holding.s?3.5+charge*6:(act?.departed?0:hit*10*flash)+energy*1.5
  if(studio&&!menu)glow.intensity*=.58
  let start=max(-1-cycle,-1.6),until=min(lastBeat-cycle,6.35)
+ const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-1.5&&n.b<cycle+5.85)
+ const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(6.35,left+bridgeNote.len):0
  const wireY=studio?-.28:-.075
- cable(start,until,path(.042,0,wireY));filament(start,until,path(.014,.01,wireY+.021))
+ // Route the cable below both the levelled vinyl and its spring travel.
+ const compression=min(0,spring(act,sec))
+ const flex=studio?q=>{
+  let y=act?compression*(1-smooth(abs(q-act.beat+cycle)/.67)):0
+  if(bridgeNote){
+   const end=q<left+bridgeNote.len/2?left:left+bridgeNote.len
+   y+=min(0,bridgeLift(end)-rise*(q-end))*(1-smooth((abs(q-end)-.44)/.46))
+  }
+  return y
+ }:null
+ cable(start,until,path(.042,0,wireY,flex));filament(start,until,path(.014,.01,wireY+.021,flex))
  // Move the visual cue forward even if a late tap can still be accepted.
  let guideIndex=cursor
  if(!hold)while(notes[guideIndex]&&sec>notes[guideIndex].s+(notes[guideIndex].len?windowSec:.075))guideIndex++
  const next=notes[guideIndex],upcoming=notes[guideIndex+1]
  const target=next&&(hold?next.b+next.len:next.b)
  const preview=upcoming&&upcoming.b-b<1.65?upcoming.b:null
- const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-1.5&&n.b<cycle+5.85)
- const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(6.35,left+bridgeNote.len):0
  // The untraversed section carries the bright rails. Leave a muted
  // ribbon behind the feet and a short moving highlight on the next stripe.
  // Seat both ends just below the vinyl and flex the deck on contact.
@@ -815,7 +856,9 @@ function frame(sec,ms){
  const profile=studio&&bridgeNote?q=>{
   const t=q-left,remain=bridgeNote.len-t
   const entry=1-smooth((t-.28)/.39),exit=1-smooth((remain-.28)/.39)
-  return entry*((act?.release?0:press)-rise*t-.04)+exit*((act?.release?press:0)+rise*remain-.04)
+  const y0=bridgeLift(left)+(act?.release?0:press)
+  const y1=bridgeLift(left+bridgeNote.len)+(act?.release?press:0)
+  return .047+entry*(y0-rise*t-.08)+exit*(y1+rise*remain-.08)
  }:null
  const front=max(0,left)
  pastBridge(left,min(0,right),path(.52,0,-.047,profile))
@@ -902,7 +945,7 @@ function frame(sec,ms){
   text(ready?'松手':'按住',x,y+91,ready?34:29,ready?lime:white)
   ctx.restore()
  }
- if(energy===1){
+ if(energy===1&&!studio){
   ctx.save()
   ctx.globalAlpha=(.32+.45*hit)*flash
   ctx.strokeStyle=lime;ctx.lineWidth=3

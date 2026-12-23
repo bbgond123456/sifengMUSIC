@@ -1,11 +1,11 @@
 {
   "name": "sifeng-beat",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node build.cjs",
-    "test": "node verify.cjs"
+    "test": "node check/rig.mjs && node verify.cjs"
   },
   "dependencies": {
     "three": "0.187.0"
