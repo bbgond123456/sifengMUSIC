@@ -10,7 +10,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   window.pulses=[]
   Object.defineProperty(navigator,'vibrate',{value:pattern=>{pulses.push(pattern);return true}})
  })
- await launch.openGame(p)
+ await launch.openGame(p,'?chart=fast')
  const shot=async name=>p.screenshot({path:'check/'+name+'.jpg',quality:93})
  await p.waitForSelector('#go:enabled',{timeout:60000});await p.evaluate(()=>qa.seek(0));await shot('menu')
  await p.tap('#go');await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:15000})
@@ -24,7 +24,8 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  let events=notes.flatMap(n=>[[n.s,'down'],[n.end+.01,'up']])
  const run=async t=>{const todo=[];while(events.length&&events[0][0]<=t+1e-6)todo.push(events.shift())
   await p.evaluate(([todo,t])=>{for(let [s,k] of todo){qa.step(s);if(k=='down')qa.down('auto');else qa.release('auto')}qa.seek(t)},[todo,t])}
- for(const [j,t] of [1.3,2.5,2.64,2.705,2.765,2.98,3.13,3.177,3.46,3.88,4.38,5.7,7.95,8.29,8.62,9.18,9.31,11.24,13.11,15.74,16.05].entries()){
+ for(const [j,t] of [1.3,2.5,2.64,notes[0].s,2.765,2.98,3.13,notes[1].s,3.46,3.88,4.38,5.7,7.95,8.29,8.62,9.18,9.31,11.24,13.11,15.74,16.05].entries()){
+  if(j===15)await run(8.802) // middle kick of the first bridge
   if(j===18){
    for(const fastTime of [11.40,11.55,12.64,12.81,12.97]){
     await run(fastTime);await shot('fast-'+fastTime)
@@ -210,6 +211,15 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.evaluate(()=>qa.seek(0))
  assert.match(await p.textContent('h2'),/舞台小样/)
  await retry()
+ const chart=await p.evaluate(()=>qa.notes)
+ const beats=require('./rhythm/beats.json')
+ assert.equal(beats.length,28)
+ assert.equal(chart.length,24)
+ assert.deepEqual(chart.flatMap(n=>Array.from({length:n.len+1},(_,j)=>n.b+j)),beats.map((_,i)=>i))
+ for(const n of chart){
+  assert.equal(n.s,beats[n.b].time)
+  assert.equal(n.end,beats[n.b+n.len].time)
+ }
  const edges=await p.evaluate(()=>{
   const ctx=document.querySelector('#fx').getContext('2d')
   let xs=[],edge
@@ -239,8 +249,8 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  console.log('Stage cue margins at 720 px',edges)
  assert.equal(edges.length,12)
  assert.ok(edges.every(s=>s.edge>=720*.04))
- assert.equal((await read()).score,30700)
- assert.equal((await read()).combo,26)
+ assert.equal((await read()).score,28180)
+ assert.equal((await read()).combo,24)
  assert.deepEqual(errors,[]);console.log('OK')
  await br.close()
 })().catch(e=>{console.error(e);process.exit(1)})

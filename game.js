@@ -1,3 +1,4 @@
+import {lastKick,toSec,toBeat,weight,chart} from './rhythm/score.js'
 import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 const $=s=>document.querySelector(s)
@@ -11,39 +12,51 @@ const params=new URLSearchParams(location.search)
 const sample=params.get('sample')==='1'
 const studio=(params.get('look')??document.documentElement.dataset.look)==='1'
 if(studio)main.classList.add('studio')
-const lastBeat=sample?8:27,limit=sample?6.75:16,bestKey=sample?'sfDropSample':'sfDrop'
-let state='menu',muted=false,ac,bus,track,drums,buffer,source,origin,notes=[]
+const fast=!sample&&params.get('chart')==='fast'
+const lastBeat=sample?8:lastKick,limit=sample?6.75:16,bestKey=sample?'sfDropSample':fast?'sfDrop':'sfKick'
+const scoreNotes=()=>chart(lastBeat,fast)
+let state='menu',muted=false,ac,bus,track,drums,guide,buffer,source,origin,notes=[]
 let score=0,earned=0,best=0,combo=0,holding=null,keys=new Set(),fxAt=-100,pressAt=-100,stamp=-100,strays=0,lock=false,bursts=[],msg='',sub='',cursor=0
-let offset=0,flash=.56,vol=.77,frozen=0,refresh=true,samples={},sustain=null
+let offset=0,flash=.56,vol=.77,guideLevel=.72,frozen=0,refresh=true,samples={},sustain=null
 
 let streak=0,missAt=-100
 let resumeTimer,remaining=0,newRecord=false,roundOffset=0
-const grid=[2.704554,6.451625,10.199324,13.946931,17.693354]
-function toSec(b){let i=Math.max(0,Math.min(3,Math.floor(b/8)));return grid[i]+(grid[i+1]-grid[i])*(b/8-i)}
-function toBeat(s){let i=0;while(i<3&&grid[i+1]<s)i++;return 8*(i+(s-grid[i])/(grid[i+1]-grid[i]))}
-function chart(){return [0,1,2,3,4,5,6,7,8,9,10,11,[12,2],15,16,17,18,18.5,19,20,21,21.5,22,23,[24,2],27].map(v=>{
- const [b,len=0]=Array.isArray(v)?v:[v];return {b,len,s:toSec(b),end:toSec(b+len),done:false}
-}).filter(n=>n.b<=lastBeat)}
 let clockOverride=null
 // currentTime is the head of the render queue. Judge against the sound
 // leaving the device, including the compressor's 6 ms look-ahead.
 let outputDelay=0
+// A reported output timestamp already includes device latency. Never add
+// baseLatency or outputLatency again when this estimate is available.
+function syncOutput(){
+ if(!ac.getOutputTimestamp||ac.state!=='running')return
+ const {contextTime,performanceTime}=ac.getOutputTimestamp()
+ const age=(performance.now()-performanceTime)/1000
+ if(!(contextTime>0&&age>=0&&age<.25&&performanceTime>=inputSince))return
+ const delay=ac.currentTime-contextTime-age
+ if(delay>=0&&delay<.5){
+  const delta=delay+.006-outputDelay
+  outputDelay+=Math.max(-.003,Math.min(.003,delta*.15))
+ }
+}
 const time=()=>clockOverride??(ac.currentTime-origin-outputDelay-roundOffset/1000)
 const color=n=>n.len?pink:lime
 let highScore=0
 try{
  highScore=Number(localStorage[bestKey])||0
+ const level=localStorage.getItem('sfGuide')
+ if(level!==null&&+level>=0&&+level<=1)guideLevel=+level
  const saved=Number(localStorage.sfOffset)
  if(Math.abs(saved)<=200&&saved%5===0)offset=saved
 }catch{}
 // Pointer and keyboard events can queue behind a render. Use their creation time
 // for short delays, without carrying elapsed time across a pause.
-let inputSince=0
+const queueSec=.160
+let inputSince=0,prevSongTime=0,guardUntil=-Infinity
 function inputTime(event){
  const now=time()
  if(!event||manual||event.timeStamp<inputSince)return now
  const delay=performance.now()-event.timeStamp
- return delay>0&&delay<=160?now-delay/1000:now
+ return delay>0&&delay<=1000*queueSec+1e-5?now-delay/1000:now
 }
 const points=value=>String(value).padStart(6,'0')
 const perfectSec=.085,windowSec=.16,epsilon=1e-8,launchPhase=.22,releaseWindow=.14
@@ -96,18 +109,27 @@ function soundBank(){
  }
  const env=(t,k)=>Math.exp(-k*t),sine=(f,t)=>Math.sin(TAU*f*t)
  // Impact layers: sub body, short snare attack and a glass rim audible on phone speakers.
- make('body',.17,t=>(.93*sine(66,t)+.42*sine(132,t)+.27*sine(198,t))*env(t,23)*Math.min(1,t*500))
- make('boom',.29,t=>(sine(49,t)+.57*sine(98,t)+.4*sine(196,t))*env(t,14)*Math.min(1,t*285))
- make('kick',.22,(t,h)=>1.18*Math.sin(TAU*72*t+12*(1-env(t,85)))*env(t,21)+.57*h*env(t,145)+.5*sine(910,t)*env(t,90))
- make('snap',.18,(t,h,z)=>.73*z*(env(t,42)+.6*env(Math.abs(t-.016),115))+.83*sine(216,t)*env(t,30)+.46*sine(1270,t)*env(t,70))
+ // A short pitched wood attack remains audible on small phone speakers.
+ make('pulse',.085,t=>(.82*sine(1190,t)+.43*sine(1785,t))*env(t,90)+.52*sine(320,t)*env(t,53))
+ make('body',.13,t=>(.72*sine(96,t)+.42*sine(192,t))*env(t,32)*Math.min(1,t*600))
  make('hat',.09,(t,h)=>h*.7*env(t,63)+.55*sine(1620,t)*env(t,93))
  make('ding',.33,(t,h)=>.4*(sine(1760,t)+.38*sine(2640,t))*env(t,12)+.3*h*env(t,35))
  make('miss',.15,(t,h)=>.47*Math.sin(440*t+14*(1-env(t,35)))*env(t,22)+.2*h*env(t,36))
  make('tick',.09,(t,h)=>.5*sine(920,t)*env(t,56)+.2*h*env(t,80))
 }
-function play(name,level=1,pitch=1,when=ac.currentTime){
+function play(name,level=1,pitch=1,when=ac.currentTime,out=drums){
  const o=ac.createBufferSource(),v=ac.createGain()
- o.buffer=samples[name];o.playbackRate.value=pitch;v.gain.value=level;o.connect(v).connect(drums);o.start(when)
+ o.buffer=samples[name];o.playbackRate.value=pitch;v.gain.value=level;o.connect(v).connect(out);o.start(when)
+}
+// Schedule on the source timeline, including the middle and tail of each
+// bridge. Neither a delayed frame nor a missed note can move these pulses.
+function scheduleGuide(){
+ for(let b=0;b<=lastBeat;b++){
+  const w=weight(b),at=origin+toSec(b)
+  play('pulse',.56*w,b%4===0?1.18:1,at,guide)
+  if(w>.78)play('body',.34*w,1,at,guide)
+ }
+ for(const n of notes)if(n.b%1)play('hat',.31,1,origin+n.s,guide)
 }
 function stopRise(){
  if(!sustain)return
@@ -115,9 +137,12 @@ function stopRise(){
  v.gain.cancelScheduledValues(t);v.gain.setTargetAtTime(.0001,t,.016);o.stop(t+.06);sustain=null
 }
 function rising(n){
- let o=ac.createOscillator(),v=ac.createGain(),now=ac.currentTime
- o.type='triangle';o.frequency.value=220;o.frequency.exponentialRampToValueAtTime(880,now+Math.max(.05,n.end-time()))
- v.gain.setValueAtTime(.045,now);v.gain.exponentialRampToValueAtTime(.145,now+Math.max(.05,n.end-time()));o.connect(v).connect(drums);o.start();sustain={o,v}
+ const o=ac.createOscillator(),v=ac.createGain()
+ const start=Math.max(ac.currentTime,origin+n.s),end=Math.max(start+.05,origin+n.end)
+ o.type='triangle';o.frequency.value=220;o.frequency.exponentialRampToValueAtTime(880,end)
+ v.gain.setValueAtTime(.035,start);v.gain.exponentialRampToValueAtTime(.092,end-.025)
+ v.gain.linearRampToValueAtTime(0,end);o.connect(v).connect(drums);o.start(start);o.stop(end)
+ sustain={o,v}
 }
 let haptics=true,kickAnimation
 try{haptics=localStorage.sfVibrate!=='off'}catch{}
@@ -141,9 +166,9 @@ function recoil(force){
 // Keep both clocks in song seconds so a pause also freezes queued impacts.
 function punch(n,input,release=false){
  const beat=n.b+(release?n.len:0),due=release?n.end:n.s
- const s=Math.max(input,due),accent=release||n.b%4===0
+ const s=Math.max(input,due),accent=release||weight(beat)>=.79
  const perfect=(n.grade??n.q)===1
- const strength=(accent?1:n.b%1?.48:.72)*(perfect?1:.74)
+ const strength=(release?1:Math.min(1,weight(beat)*1.1))*(perfect?1:.74)
  const nextTime=n.len&&!release?n.end:notes[cursor+1]?.s??(due+1)
  // Once the dancer has left, only acknowledge the disc that was pressed.
  const departed=input-due>launchPhase*(nextTime-due)
@@ -153,22 +178,13 @@ function punch(n,input,release=false){
  bursts.push(event)
  if(bursts.length>8)bursts.shift()
 
- // Schedule the drum on the audio clock, independently of the rendering rate.
- const now=ac.currentTime,at=now+Math.max(0,s-time()-outputDelay)
- if(at-now>.035)play('tick',.24,1.48)
- track.gain.cancelScheduledValues(at)
- track.gain.setValueAtTime(.41,at);track.gain.linearRampToValueAtTime(.81,at+.073)
- const part=n.b%1?'hat':n.b%2?'snap':'kick'
- play(part,part==='hat'?.69:.81,1,at)
- if(n.b%4===0&&!release){play('snap',.42,.8,at);play('ding',.34,.75,at)}
- if(n.len&&!release)play('ding',.38,.75,at)
- if(accent)play('boom',release?.61:.42,release?.91:1,at)
- if(perfect&&[5,10,20].includes(combo)&&(!n.len||release)){
-  play('ding',.41,1,at+.04);play('ding',.35,1.5,at+.105)
+ // Only a light confirmation follows the hand. Never duck the song or
+ // replay its bass transient late, particularly after a stalled frame.
+ const now=ac.currentTime,at=Math.max(now,origin+due)
+ if(now-origin-due<.145){
+  const bright=release||[5,10,20].includes(combo)&&!n.len
+  play('ding',bright?.45:perfect?.29:.18,bright?1.32:perfect?1:.78,at)
  }
- play('body',strength*.82,accent?.92:1.08,at)
- if(part==='snap')play('kick',.28,1.22,at)
- if(release||(combo>0&&combo%8===0)){play('ding',.51,1.5,at);play('ding',.31,1.5,at+.065)}
  sendContact(event,input)
 }
 function sendContact(e,sec){
@@ -191,8 +207,8 @@ function ui(){
  if(end)results()
  else if(!playing){
   $('h1').textContent=menu?'司凤升天':'暂停'
-  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':studio?'黄金耳道　/　舞台小样':'黄金耳道　/　I REALLY'):'PAUSED'
-  $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?'白圈收至碟边时，<b>点屏幕或按空格</b><br><span style="color:#ff92cc">粉色长桥</span>　按住直到桥尾　·　16 秒':
+  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
+  $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?(fast?'白圈收至碟边时，':'跟着底鼓，')+'<b>点屏幕或按空格</b><br><span style="color:#ff92cc">粉色长桥</span>　按住直到桥尾　·　16 秒':
    points(score)+' 分　'+combo+' 连击<br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
  }
  $('#again').textContent=end?'回首页':'重新开始'
@@ -213,10 +229,11 @@ async function start(){
  }
  // Disconnect scheduled hits from the previous attempt before resuming audio.
  drums?.disconnect();drums=ac.createGain();drums.connect(bus)
+ guide?.disconnect();guide=ac.createGain();guide.gain.value=guideLevel;guide.connect(bus)
  source?.stop();stopRise();await ac.resume()
  buffer??=await ac.decodeAudioData(Uint8Array.from(atob('SONGDATA'),c=>c.charCodeAt(0)).buffer)
 
- notes=chart();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=-100;keys.clear()
+ notes=scoreNotes();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=-100;keys.clear()
  bus.gain.value=muted?0:.91;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.81;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=0
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
@@ -227,7 +244,8 @@ async function start(){
  fade.gain.setValueAtTime(1,origin+limit-.28);fade.gain.linearRampToValueAtTime(0,origin+limit)
  source.start(origin);source.stop(origin+limit)
  for(let i=3;i>0;i--)play('tick',.76,i==1?1.38:1,origin+toSec(-i))
- inputSince=performance.now();state='play';ui()
+ scheduleGuide()
+ inputSince=performance.now();prevSongTime=time();guardUntil=-Infinity;state='play';ui()
  }catch(e){console.error(e);$('#go').textContent='无法解码，请在 Chrome 重试';$('#go').disabled=false}
  finally{lock=false}
 }
@@ -252,7 +270,7 @@ function countIn(){
  if(remaining){
   resumeTimer=setTimeout(()=>{remaining--;countIn()},(toSec(1)-toSec(0))*1000)
  }else if(!holding||holding.id!=null){
-  inputSince=performance.now();state='play';ac.resume();ui()
+  inputSince=performance.now();prevSongTime=frozen;guardUntil=-Infinity;state='play';ac.resume();ui()
  }
 }
 function finish(){
@@ -276,20 +294,35 @@ function judge(n,value,s,reason=''){
  stamp=s;msg=reason||(value===1?'PERFECT':'GOOD')
  sub=value?timing(n.err):''
  if(value)punch(n,s,held)
- else if(!value){play('miss',.54);fxAt=s;track.gain.setTargetAtTime(.37,ac.currentTime,.009);track.gain.setTargetAtTime(.81,ac.currentTime+.09,.05)}
+ else if(!value){play('miss',.25);fxAt=s}
  n.at=s;while(notes[cursor]?.done)cursor++
 }
-function advance(s,grace=0){
+// Input uses its creation time. Frames can draw ahead of a queued touch
+// without committing a Miss first. After a stall, wait at most queueSec.
+function frameCutoff(s){
+ if(s-prevSongTime>.045)guardUntil=s+queueSec
+ const cutoff=s<guardUntil?s-queueSec:Math.min(prevSongTime,s)
+ prevSongTime=s
+ return cutoff
+}
+function advance(s,cutoff=s){
  for(const event of bursts)sendContact(event,s)
  while(notes[cursor]){
   const n=notes[cursor]
   if(holding){
-   if(s>=n.end)judge(n,n.q,s)
-   else {if(s>=n.roll){play('hat',.45);vibrate(13);n.roll+=.231}break}
-  }else if(s>n.s+windowSec+epsilon+grace)judge(n,0,s,'MISS')
+   // Only releases earlier than the release window could change the grade.
+   if(s>=n.end&&cutoff>=n.end-releaseWindow)judge(n,n.q,n.end)
+   else {
+    if(s>=n.roll){
+     if(s<n.roll+.1)vibrate(13)
+     n.roll=Infinity
+    }
+    break
+   }
+  }else if(cutoff>n.s+windowSec+epsilon)judge(n,0,s,'MISS')
   else break
  }
- if(s>=limit)finish()
+ if(s>=limit&&(!notes[cursor]||cutoff>=limit))finish()
 }
 function down(key,event){
  if(state==='resume'&&holding&&!holding.id){
@@ -317,7 +350,7 @@ function down(key,event){
  }
 
  n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
- if(n.len){holding=n;n.id=key;n.q=q;n.double=q===1&&streak>=3;n.roll=Math.max(n.s,s)+.23;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
+ if(n.len){holding=n;n.id=key;n.q=q;n.double=q===1&&streak>=3;n.roll=toSec(n.b+1);stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
  else judge(n,q,s)
 }
 function release(key,event){
@@ -327,7 +360,7 @@ function release(key,event){
  }
  if(state!='play'||!holding||holding.id!==key)return
  const s=inputTime(event),ok=canRelease(holding,s)
- judge(holding,ok?holding.q:0,s,ok?'':'松早了')
+ judge(holding,ok?holding.q:0,Math.min(s,holding.end),ok?'':'松早了')
 }
 $('#go').onclick=()=>{if(state=='pause')pause();else if(state==='end'||state==='menu')start()}
 $('#again').onclick=()=>{if(state=='end'){state='menu';ui()}else if(state==='pause')start()}
@@ -356,7 +389,12 @@ function setOffset(value){
   $('#tip').textContent='下一局判定偏移 '+(value>0?'+':'')+value+' ms'
  }
 }
-for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,77,x=>{vol=x/100;if(drums)drums.gain.value=vol},'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,56,x=>flash=x/100,'%']]){
+function setGuide(value){
+ guideLevel=value/100
+ if(guide)guide.gain.value=guideLevel
+ try{localStorage.sfGuide=guideLevel}catch{}
+}
+for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,77,x=>{vol=x/100;if(drums)drums.gain.value=vol},'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,56,x=>flash=x/100,'%'],['重音提示',0,100,1,Math.round(guideLevel*100),setGuide,'%']]){
  let l=document.createElement('label');l.innerHTML=name+'　<output>'+v+unit+'</output><input type=range min="'+min+'" max="'+max+'" step="'+step+'" value="'+v+'">';$('#panel').append(l)
  if(set===setOffset)offsetInput=l.querySelector('input')
  l.oninput=e=>{set(+e.target.value);l.firstElementChild.textContent=e.target.value+unit}
@@ -412,7 +450,7 @@ function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
 const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,roughness:.22}),edge=basic(0xffce71),hot=basic(0xff5da7)
 const base=new T.CylinderGeometry(.683,.655,.095,64),face=new T.CircleGeometry(.681,64),side=lit(0x54222b),hole=basic(0x160d1a)
 const dim=basic(0x73453b),rim=basic(0xffedb1),pinkRim=basic(0xff89c3)
-const layout=[{b:-1},...chart().flatMap(n=>n.len?[n,{b:n.b+n.len,tail:true}]:[n])]
+const layout=[{b:-1},...scoreNotes().flatMap(n=>n.len?[n,{b:n.b+n.len,tail:true}]:[n])]
 // Tail pads use the bridge judgement for the jump off the bridge.
 let sourceIndex=-1
 for(const pad of layout){
@@ -762,7 +800,10 @@ function frame(sec,ms){
  let start=max(-1-cycle,-1.6),until=min(lastBeat-cycle,6.35)
  const wireY=studio?-.28:-.075
  cable(start,until,path(.042,0,wireY));filament(start,until,path(.014,.01,wireY+.021))
- const next=notes[cursor],upcoming=notes[cursor+1]
+ // Move the visual cue forward even if a late tap can still be accepted.
+ let guideIndex=cursor
+ if(!hold)while(notes[guideIndex]&&sec>notes[guideIndex].s+(notes[guideIndex].len?windowSec:.075))guideIndex++
+ const next=notes[guideIndex],upcoming=notes[guideIndex+1]
  const target=next&&(hold?next.b+next.len:next.b)
  const preview=upcoming&&upcoming.b-b<1.65?upcoming.b:null
  const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-1.5&&n.b<cycle+5.85)
@@ -948,9 +989,10 @@ function adaptResolution(ms,s){
  }
 }
 function tick(ms){
+ if(!manual&&state==='play')syncOutput()
  const s=state==='play'?time():frozen
  if(!manual)adaptResolution(ms,s)
- if(!manual&&state==='play')advance(s)
+ if(!manual&&state==='play')advance(s,frameCutoff(s))
  if(!manual&&(state==='play'||state==='menu'||refresh)){frame(s,ms);refresh=false}
  requestAnimationFrame(tick)
 }
