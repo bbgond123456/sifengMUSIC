@@ -203,6 +203,44 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  }
  assert.equal(await p.evaluate(()=>localStorage.sfDrop),'30700')
  assert.equal(await p.evaluate(()=>localStorage.sfDropSample),'9450')
+ // Check the actual projected white cue, including the bridge turn under
+ // the contact zoom. A clipped canvas would hide out-of-range vertices.
+ await launch.openGame(p,'?look=1')
+ await p.waitForSelector('#go:enabled',{timeout:60000})
+ await p.evaluate(()=>qa.seek(0))
+ assert.match(await p.textContent('h2'),/舞台小样/)
+ await retry()
+ const edges=await p.evaluate(()=>{
+  const ctx=document.querySelector('#fx').getContext('2d')
+  let xs=[],edge
+  const {moveTo,lineTo,stroke}=ctx
+  ctx.moveTo=function(x,y){xs=[x];moveTo.call(this,x,y)}
+  ctx.lineTo=function(x,y){xs.push(x);lineTo.call(this,x,y)}
+  ctx.stroke=function(){
+   if(this.strokeStyle==='#fffdf0'&&xs.length>20)
+    edge=Math.min(Math.min(...xs),720-Math.max(...xs))-this.lineWidth/2
+   stroke.call(this)
+  }
+  const samples=[]
+  for(const n of qa.notes){
+   qa.step(n.s);qa.down('a')
+   if(n.len||n.b===8||n.b===18){
+    for(const dt of n.len?[0,.15,.29,.48,.8]:[0]){
+     edge=null
+     qa.seek(n.s+dt)
+     samples.push({beat:n.b,dt,edge})
+    }
+   }
+   qa.step(n.end+.01);qa.release('a')
+  }
+  qa.seek(16.01)
+  return samples
+ })
+ console.log('Stage cue margins at 720 px',edges)
+ assert.equal(edges.length,12)
+ assert.ok(edges.every(s=>s.edge>=720*.04))
+ assert.equal((await read()).score,30700)
+ assert.equal((await read()).combo,26)
  assert.deepEqual(errors,[]);console.log('OK')
  await br.close()
 })().catch(e=>{console.error(e);process.exit(1)})

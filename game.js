@@ -7,7 +7,10 @@ const mixer=new T.AnimationMixer(g.scene)
 mixer.clipAction(g.animations[0]).play()
 
 const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',TAU=Math.PI*2
-const sample=new URLSearchParams(location.search).get('sample')==='1'
+const params=new URLSearchParams(location.search)
+const sample=params.get('sample')==='1'
+const studio=(params.get('look')??document.documentElement.dataset.look)==='1'
+if(studio)main.classList.add('studio')
 const lastBeat=sample?8:27,limit=sample?6.75:16,bestKey=sample?'sfDropSample':'sfDrop'
 let state='menu',muted=false,ac,bus,track,drums,buffer,source,origin,notes=[]
 let score=0,earned=0,best=0,combo=0,holding=null,keys=new Set(),fxAt=-100,pressAt=-100,stamp=-100,strays=0,lock=false,bursts=[],msg='',sub='',cursor=0
@@ -188,7 +191,7 @@ function ui(){
  if(end)results()
  else if(!playing){
   $('h1').textContent=menu?'司凤升天':'暂停'
-  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':'黄金耳道　/　I REALLY'):'PAUSED'
+  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':studio?'黄金耳道　/　舞台小样':'黄金耳道　/　I REALLY'):'PAUSED'
   $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?'白圈收至碟边时，<b>点屏幕或按空格</b><br><span style="color:#ff92cc">粉色长桥</span>　按住直到桥尾　·　16 秒':
    points(score)+' 分　'+combo+' 连击<br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
  }
@@ -443,24 +446,24 @@ function strip(mat,N=96){
   pos.needsUpdate=true
  }
 }
-const path=(w,offset=0,h=0)=>q=>{
- const p=loc(q);p.y+=h
+const path=(w,offset=0,h=0,profile=null)=>q=>{
+ const p=loc(q);p.y+=h+(profile?profile(q):0)
  const r=V(p.x,0,p.z).normalize()
  return [p.clone().addScaledVector(r,offset-w),p.addScaledVector(r,offset+w)]
 }
 const cable=strip(basic(0xb66a26),192),filament=strip(basic(0xffce60),192)
 const bridge=strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
 const rails=[strip(pinkRim),strip(pinkRim)],bridgeLight=strip(basic(0xffaccc),12),bars=[]
-const passedBar=basic(0x75304b),aheadBar=basic(0xffb0c7)
+const passedBar=basic(0x75304b),aheadBar=basic(studio?0xf574a7:0xffb0c7)
 for(let i=0;i<16;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
 const trails=[strip(basic(0xffc849,{transparent:true,opacity:.63,depthWrite:false}),40),strip(basic(0xfff3af,{transparent:true,opacity:.50,depthWrite:false}),40)]
 const shoeLight=strip(basic(0xffc337,{transparent:true,opacity:.85,blending:T.AdditiveBlending,depthWrite:false}),28)
 // Side stacks with independent diaphragms pass the camera as the player climbs.
-const drums3=[],black=lit(0x200d1a),coneMat=lit(0x333042),brass=lit(0x9e4918)
+const speakers=group(S),drums3=[],black=lit(0x200d1a),coneMat=lit(0x333042),brass=lit(0x9e4918)
 const cab=new T.CylinderGeometry(.93,.89,.36,48),cone=new T.ConeGeometry(.75,.29,40,1,true),cap=new T.SphereGeometry(.28,24,12)
 coneMat.side=T.DoubleSide
 for(let j=0;j<12;j++){
- const p=group(S),d=group(p);d.rotation.x=PI/2
+ const p=group(speakers),d=group(p);d.rotation.x=PI/2
  mesh(d,cab,black);tor(d,.91,.047,brass,.18);tor(d,.86,.012,edge,.215)
  tor(d,.78,.069,black,.18);tor(d,.69,.012,gold,.154)
  const membrane=group(d)
@@ -468,17 +471,93 @@ for(let j=0;j<12;j++){
  mesh(membrane,cap,black,0,.102);tor(membrane,.274,.015,gold,.18)
  drums3.push({p,membrane})
 }
+if(studio){
+ // Keep specular highlights on the brass, but let the cabinets fall into shadow.
+ brass.color.set(0x71341c)
+ coneMat.color.set(0x1a1121)
+ black.color.set(0x100916)
+ edge.color.set(0xbe773b)
+ S.fog=new T.Fog(0x391321,9.85,16.8)
+}
 const glow=add(S,new T.PointLight(0xffde75,0,4),0,0,0)
 add(S,new T.DirectionalLight(0xffda77,4.8),3,2,-2)
 g.scene.traverse(m=>{
  if(m.isMesh&&m.material.isMeshStandardMaterial){
+  if(studio&&m.material.name==='Smoke')m.material.roughness=.12
   m.material.onBeforeCompile=shader=>{
    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
+   studio?`
+   // A narrow champagne sidelight, strongest on the outside of the turn.
+   float rim = 1.0 - clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+   float side = smoothstep(-.45,.8,-normal.x + .4*normal.y);
+   outgoingLight *= vec3(1.12,1.13,1.18);
+   outgoingLight += mix(vec3(.61,.28,.12),vec3(2.,1.37,.66),side)*pow(rim,2.6);
+   #include <opaque_fragment>`:
    'outgoingLight += vec3(1.,.51,.16)*pow(1.-max(0.,dot(normal,normalize(vViewPosition))),3.)*.83;\n#include <opaque_fragment>')
   }
  }
 })
+function softShadow(){
+ const canvas=document.createElement('canvas')
+ canvas.width=canvas.height=64
+ const c=canvas.getContext('2d'),falloff=c.createRadialGradient(32,32,4,32,32,32)
+ falloff.addColorStop(0,'#100512')
+ falloff.addColorStop(.52,'#100512bb')
+ falloff.addColorStop(1,'#10051200')
+ c.fillStyle=falloff;c.fillRect(0,0,64,64)
+ return new T.CanvasTexture(canvas)
+}
 const shadow=mesh(S,new T.CircleGeometry(.37,32),basic(0x100512,{transparent:true,opacity:.68}));shadow.rotation.x=-PI/2
+if(studio){
+ shadow.material.map=softShadow()
+ shadow.scale.set(1.46,1.04,1)
+}
+// Depth-tested light moves along the surface of the vinyl. The shoe and
+// body naturally occlude the wave, even during a turn or a bridge release.
+function makePulse(){
+ const mat=new T.ShaderMaterial({
+  transparent:true,depthWrite:false,
+  uniforms:{phase:{value:0},gain:{value:1},tint:{value:new T.Color()}},
+  vertexShader:`
+   varying vec2 pt;
+   void main(){
+    pt=position.xy;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+   }`,
+  fragmentShader:`
+   varying vec2 pt;
+   uniform float phase, gain;
+   uniform vec3 tint;
+   void main(){
+    float r=length(pt);
+    float t=1.-pow(1.-phase,3.);
+    float edge=r-.68;
+    float x=edge-.62*t;
+    float core=1.-smoothstep(.008,.035+phase*.018,abs(x));
+    float glow=exp(-9.*abs(x))*.76 + exp(-11.*abs(edge))*.65;
+    float glint=pow(abs(pt.x)/max(r,.001),6.);
+    float light=glow+core*(.82+.5*glint);
+    gl_FragColor=vec4(tint + vec3(.65,.64,.60)*core, min(1.,light*gain*(1.-phase)*(1.-phase)));
+   }`
+ })
+ const m=mesh(S,new T.PlaneGeometry(3.6,3.6),mat)
+ m.rotation.x=-PI/2
+ return m
+}
+const pulseMesh=studio?makePulse():null
+function lightContact(act,sec){
+ const age=act?sec-act.s:Infinity
+ pulseMesh.visible=!!act&&!act.departed&&age<act.life
+ if(!pulseMesh.visible)return
+ const pad=pads.find(o=>o.n.b===act.beat)
+ const u=pulseMesh.material.uniforms
+ u.phase.value=age/act.life
+ u.gain.value=(.55+.8*flash)*act.strength
+ u.tint.value.set(act.bridge?0xff65aa:0xffbb36)
+ pulseMesh.position.copy(pad.p.position)
+ pulseMesh.position.y+=.031
+ pulseMesh.scale.setScalar(pad.p.scale.x)
+}
 const shards=add(S,new T.InstancedMesh(new T.OctahedronGeometry(.055),gold,96)),dummy=new T.Object3D()
 shards.frustumCulled=false
 const dustGeo=new T.BufferGeometry(),coords=new Float32Array(1400*3)
@@ -487,10 +566,12 @@ dustGeo.setAttribute('position',new T.BufferAttribute(coords,3))
 const dust=add(S,new T.Points(dustGeo,new T.PointsMaterial({size:.015,color:0xffef9a,transparent:true,opacity:.78})))
 function environment(b,cycle,power,now,energy,charge){
  const dark=smooth(-b*1.25),alt=cycle*rise
- beams.style.opacity=cl((energy+charge*.45)*(.48+power)*flash*1.65)
+ const change=studio?smooth(b-14):0
+ beams.style.opacity=studio?(.12+change*.25+power*.2)*flash:cl((energy+charge*.45)*(.48+power)*flash*1.65)
  if(energy||charge)beams.style.transform='rotate('+(reducedMotion.matches?0:8*sin(b*.75))+'deg)'
  SKY.style.transform='translate('+2.2*sin(cycle*.28)+'%,'+(-1.2+1.2*cos(cycle*.44))+'%) scale('+(1.09+.084*sin(.16*cycle)**2+power*.1)+')'
- SKY.style.filter='brightness('+(.86-.45*dark+power*.75+energy*.18+charge*.1)+') saturate('+(1.16-dark*.64)+')'
+ const brightness=studio?.75-.32*dark+.14*power+.09*change:.86-.45*dark+power*.75+energy*.18+charge*.1
+ SKY.style.filter='brightness('+brightness+') saturate('+((studio?1.03:1.16)-dark*.64)+')'
  for(let [i,{p,membrane}] of drums3.entries()){
   let col=i%2?1:-1,phase=cycle*.26+(col===1?1.2:0)
   let z=-2.55+1.87*cos(phase)
@@ -534,6 +615,20 @@ function impact(s,cycle){
  ctx.save();ctx.globalAlpha=(1-k)**1.65
  if(p.departed){
   ellipse(x,y,55+55*h,c,8*(1-k),.46)
+  ctx.restore()
+  continue
+ }
+ if(studio){
+  // Short glints escape past the rim, leaving the heel visible.
+  const size=pads.find(o=>o.n.b===p.beat).p.scale.x
+  ctx.shadowColor=c;ctx.shadowBlur=6
+  for(let j=0;j<(big?16:8);j++){
+   const a=j*2.4,r=size*(.66+.66*h*amp)
+   if(abs(cos(a))<.42)continue
+   const [sx,sy]=screen(V(v.x+cos(a)*r,v.y+.04+4*k*(1-k)*(.15+.09*(j%4)),v.z+sin(a)*r))
+   ctx.save();ctx.translate(sx,sy);ctx.rotate(a+3*k)
+   ctx.fillStyle=j%3?c:white;ctx.fillRect(-5,-2,13*(1-k),4);ctx.restore()
+  }
   ctx.restore()
   continue
  }
@@ -631,24 +726,42 @@ function frame(sec,ms){
  // Ease toward the outside of the turn and keep the next disc to the
  // right. Never rotate the camera with the dancer's pirouette.
  const drift=menu||reducedMotion.matches?0:sin(.5*cycle-.4)
- const sway=.32*drift
+ const sway=(studio?.14:.32)*drift
  cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.27)
- cam.lookAt(.115+.045*follow+.085*drift,1.65+.07*follow,0)
+ const aim=V(.115+.045*follow+(studio?.04:.085)*drift,1.65+.07*follow,0)
+ const yaw=studio&&!menu?-.42:0
+ if(yaw){
+  // Pivot around the supporting foot so the bridge turns into depth.
+  cam.position.z+=.22
+  const axis=V(0,1,0)
+  for(const v of [cam.position,aim])v.sub(landing).applyAxisAngle(axis,yaw).add(landing)
+ }
+ if(speakers.rotation.y!==yaw){
+  speakers.rotation.y=yaw
+  speakers.position.copy(landing).sub(landing.clone().applyQuaternion(speakers.quaternion))
+ }
+ cam.lookAt(aim)
  cam.rotateZ(.009*drift+kick*.012)
- cam.setViewOffset(720,1280,0,menu?49:61+kick*9,720,1280);cam.updateMatrixWorld()
+ cam.setViewOffset(720,1280,yaw?-24:0,menu?49:61+kick*9,720,1280);cam.updateMatrixWorld()
  // Small sideways check on a miss. Ease back before the next contact.
  const slip=cl((sec-missAt)/.205)
  const wobble=menu||reducedMotion.matches?0:sin(TAU*slip)*(1-slip)**2
  actor.position.copy(m.pos)
  actor.position.y+=.018+(act?.departed?0:(1-m.jump)*spring(act,sec))
- actor.rotation.set(0,m.angle-.19*wobble,.23*wobble)
+ actor.rotation.set(0,m.angle+yaw-.19*wobble,.23*wobble)
  actor.scale.setScalar(menu?1.34:1.11)
  mixer.setTime(m.pose)
  shadow.position.copy(landing);shadow.position.y+=.024;shadow.visible=!menu;shadow.material.opacity=.65*(1-m.jump)
+ if(studio){
+  shadow.position.y+=act&&!act.departed?spring(act,sec):0
+  shadow.material.opacity=.77*(1-m.jump)
+ }
  glow.position.copy(landing);glow.position.y+=.59;glow.position.z+=.58;glow.color.set(hold?pink:0xffc154)
  glow.intensity=menu?2.4:hold&&sec>=holding.s?3.5+charge*6:(act?.departed?0:hit*10*flash)+energy*1.5
+ if(studio&&!menu)glow.intensity*=.58
  let start=max(-1-cycle,-1.6),until=min(lastBeat-cycle,6.35)
- cable(start,until,path(.042,0,-.075));filament(start,until,path(.014,.01,-.054))
+ const wireY=studio?-.28:-.075
+ cable(start,until,path(.042,0,wireY));filament(start,until,path(.014,.01,wireY+.021))
  const next=notes[cursor],upcoming=notes[cursor+1]
  const target=next&&(hold?next.b+next.len:next.b)
  const preview=upcoming&&upcoming.b-b<1.65?upcoming.b:null
@@ -656,15 +769,23 @@ function frame(sec,ms){
  const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(6.35,left+bridgeNote.len):0
  // The untraversed section carries the bright rails. Leave a muted
  // ribbon behind the feet and a short moving highlight on the next stripe.
+ // Seat both ends just below the vinyl and flex the deck on contact.
+ const press=bridgeNote&&act?.bridge?spring(act,sec):0
+ const profile=studio&&bridgeNote?q=>{
+  const t=q-left,remain=bridgeNote.len-t
+  const entry=1-smooth((t-.28)/.39),exit=1-smooth((remain-.28)/.39)
+  return entry*((act?.release?0:press)-rise*t-.04)+exit*((act?.release?press:0)+rise*remain-.04)
+ }:null
  const front=max(0,left)
- pastBridge(left,min(0,right),path(.52,0,-.047))
- bridge(front,right,path(.52,0,-.047))
- rails[0](front,right,path(.027,-.52));rails[1](front,right,path(.027,.52))
- bridgeLight(front,hold?min(right,front+.16):front,path(.47,0,-.036))
+ pastBridge(left,min(0,right),path(.52,0,-.047,profile))
+ bridge(front,right,path(.52,0,-.047,profile))
+ rails[0](front,right,path(.027,-.52,0,profile));rails[1](front,right,path(.027,.52,0,profile))
+ bridgeLight(front,hold?min(right,front+.16):front,path(.47,0,-.036,profile))
  bars.forEach((o,i)=>{
   o.visible=!!bridgeNote
   if(!o.visible)return
   let q=left+(i+.5)*bridgeNote.len/bars.length;o.visible=q<right;o.position.copy(loc(q));o.position.y-=.023;o.rotation.y=arc*q-.26-PI/2
+  if(profile)o.position.y+=profile(q)
   o.material=q<0?passedBar:q<.26&&hold?rim:aheadBar
  })
  for(let {p,n,band,scale} of pads){
@@ -696,10 +817,11 @@ function frame(sec,ms){
   foot.y+=.11+.08*sin(t*PI)
   return [foot,foot.clone().add(V(0,(1-t)**1.5*(.077+energy*.09),0))]
  })
+ if(studio)lightContact(act,sec)
  R.render(S,cam)
  ctx.clearRect(0,0,720,1280)
  if(menu||end)return
- if(power>.001){
+ if(!studio&&power>.001){
   let g=ctx.createRadialGradient(360,715,250,360,715,772);g.addColorStop(0,'#ffdf4200');g.addColorStop(1,'#ffba30');ctx.globalAlpha=power*.54;ctx.fillStyle=g;ctx.fillRect(0,0,720,1280);ctx.globalAlpha=1
  }
  if(pain){ctx.fillStyle='rgba(255,25,50,'+.21*pain*flash+')';ctx.fillRect(0,0,720,1280)}
@@ -707,7 +829,7 @@ function frame(sec,ms){
  // especially when adjacent half-beats overlap.
  const pad=next&&pads.find(p=>p.n.b===target)
  ctx.save()
- if(pad&&age<.35&&target-b<1.6){
+ if(!studio&&pad&&age<.35&&target-b<1.6){
   ctx.beginPath();ctx.rect(0,0,720,1280)
   discPath(pad.p.position,.68*pad.p.scale.x)
   ctx.clip('evenodd')
@@ -729,7 +851,7 @@ function frame(sec,ms){
   const progress=cl((sec-holding.s)/(holding.end-releaseWindow-holding.s))
   const radius=106
   ctx.save()
-  drawGlow(x,y,126,ready?'#ffd594':'#ff3680',.43,.37)
+  drawGlow(x,y,126,ready?'#ffd594':'#ff3680',studio?.19:.43,.37)
   ctx.lineCap='round'
   for(const [fraction,col,width] of [[1,'#381026',12],[progress,ready?lime:pink,8]]){
    ctx.beginPath()
@@ -756,7 +878,8 @@ function frame(sec,ms){
   const [x,y]=screen(p),r=Math.abs(screen(p.clone().add(V(.68*pad.scale,0,0)))[0]-x)
   const c=next.len?pink:lime
   if(d<1.42||hold){
-   const k=cl(d/(hold?next.len:1)),mul=1+(hold?.56:.84)*k
+   const k=cl(d/(hold?next.len:1))
+   const mul=1+k*(studio?(hold?.40:.51):(hold?.56:.84))
    ctx.save();ctx.globalAlpha=hold?1:cl((1.42-d)*5)*(d<.65?1:.60+.40*smooth(age/.09))
    ctx.shadowColor=c;ctx.shadowBlur=14
    const radius=.68*pad.p.scale.x
@@ -765,7 +888,7 @@ function frame(sec,ms){
    const bottom=discPath(p,radius*mul)
    ctx.strokeStyle='#24121b';ctx.lineWidth=10;ctx.stroke()
    ctx.strokeStyle=white;ctx.lineWidth=5;ctx.stroke()
-   if(!hold&&Math.abs(next.s-sec)<=windowSec)drawGlow(x,y,r*1.3,c,.58,.43)
+   if(!hold&&Math.abs(next.s-sec)<=windowSec)drawGlow(x,y,r*1.3,c,studio?.23:.58,.43)
    ctx.restore()
    if(next.len&&!hold)text('长按',x,bottom+30,28,white)
    if(!hold&&d>0){
@@ -774,8 +897,17 @@ function frame(sec,ms){
   }
  }
  ctx.fillStyle='#351b24';ctx.fillRect(32,99,656,5);ctx.fillStyle=lime;ctx.fillRect(32,99,656*cl(sec/limit),5)
- text('黄金耳道',34,152,27,white,'left');text(String(score).padStart(6,'0'),686,155,40+hit*4,white,'right')
- if(combo){
+ if(studio&&combo){
+  text(combo,33,161,53+hit*6,lime,'left')
+  const x=45+ctx.measureText(String(combo)).width
+  text('COMBO',x,153,22,white,'left')
+  for(let i=0;i<3;i++){
+   ctx.fillStyle=combo>=[5,10,20][i]?lime:'#ffffff4d'
+   ctx.fillRect(x+26*i,161,21,4)
+  }
+ }else text('黄金耳道',34,152,27,white,'left')
+ text(String(score).padStart(6,'0'),686,155,40+hit*4,white,'right')
+ if(combo&&!studio){
   if(energy)drawGlow(89,350,100,lime,energy*(.25+hit*.3))
   text(combo,89,355,76+hit*13,lime);text('COMBO',89,387,22)
   if(combo>=5){
@@ -793,7 +925,8 @@ function frame(sec,ms){
  }else if(!hold&&sec-stamp<.34){
   let k=cl((sec-stamp)/.34)
   ctx.save();ctx.globalAlpha=cl((1-k)*2)
-  text(msg,161,1140-43*k,39+11*hit,combo?lime:'#ff7974');if(sub&&sub!=='正中')text(sub,161,1180-43*k,27);ctx.restore()
+  const labelY=(studio?1186:1140)-43*k
+  text(msg,161,labelY,39+11*hit,combo?lime:'#ff7974');if(sub&&sub!=='正中')text(sub,161,labelY+40,27);ctx.restore()
  }
  if(next?.len&&!hold&&next.b-b<1.67&&next.b>b)text('粉桥　按住到末端',388,1234,31,'#ffc0dd')
 }
