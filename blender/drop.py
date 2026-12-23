@@ -151,7 +151,14 @@ for f in range(s.frame_end):
  def spine(t):return yaw@rot('Z',twist*t)@rot('X',lean*t)@rot('Y',tilt*t)
  for n,t in [('Spine',.34),('Spine1',.7),('Chest',1)]:put(n,spine(t))
  chest=spine(1)
- put('Neck',chest@rot('Z',spot*.38))
+ # Nod through the landing, glance along the route before opening the
+ # arms, then lift the chin. All offsets return to zero at clip joins.
+ look=phrase(.04,.21,.26,.47)
+ nod=.23*phrase(.005,.135,.15,.34)-.13*phrase(.26,.48,.60,.82)
+ if clip==5:nod=.14*sin(4*pi*u)*air
+ if clip==4:nod=.18*dip-.11*air+.07*sin(2*turn)
+ glance_ahead=.32*look if clip!=4 else .13*look
+ put('Neck',chest@rot('Z',spot*.38+glance_ahead*.35)@rot('X',nod*.4))
  # Look straight into the camera mid-split. A delayed head tilt punctuates
  # the swan tuck while the torso stays stiff.
  glance=[-.61,0,-.51,.46,0,.11,-.64,-.11,.37,-.32,.34][clip]*air
@@ -159,7 +166,7 @@ for f in range(s.frame_end):
  if sequence:
   glance+=carry((0,.57,-.29,-.63,0))
   cock+=carry((0,.10,0,-.21,0))
- put('Head',chest@rot('Z',spot+glance)@rot('Y',cock)@rot('X',-.08-.56*lean-.09*air))
+ put('Head',chest@rot('Z',spot+glance+glance_ahead)@rot('Y',cock-.14*look+.09*air)@rot('X',nod-.08-.56*lean-.09*air))
  for i,k in [(1,'.L'),(-1,'.R')]:
   # Curved port de bras. The wrist follows the elbow, then softens.
   second=((i,-.12,-.07),(.9*i,-.46,-.25),(.92*i,-.31,-.24))

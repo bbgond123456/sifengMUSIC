@@ -62,6 +62,7 @@ const prev=new Map(),peaks={},turns={4:0,12:0}
 let fingers=Infinity
 let groundError=0,pivotRadius=0,clearance=Infinity
 const fps=60
+const head=scene.getObjectByName("Head"),rest=head.quaternion.clone()
 for(let frame=0;frame<=18*fps;frame++){
  mixer.setTime(frame/fps)
  scene.updateMatrixWorld(true)
@@ -74,6 +75,8 @@ for(let frame=0;frame<=18*fps;frame++){
   }
   prev.set(name,q.clone())
  }
+ if(frame===0)rest.copy(head.quaternion)
+ if(frame===8)assert.ok(head.quaternion.angleTo(rest)>.11,'Missing landing nod')
  if([1,6,10,12,13].includes(clip)&&f>=23&&f<=31)fingers=Math.min(fingers,handGap())
  if(clip===4||clip===12){
   const toe=lowest(right)

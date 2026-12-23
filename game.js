@@ -494,8 +494,63 @@ const bridge=strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
 const rails=[strip(pinkRim),strip(pinkRim)],bridgeLight=strip(basic(0xffaccc),12),bars=[]
 const passedBar=basic(0x75304b),aheadBar=basic(studio?0xf574a7:0xffb0c7)
 for(let i=0;i<16;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
-const trails=[strip(basic(0xffc849,{transparent:true,opacity:.63,depthWrite:false}),40),strip(basic(0xfff3af,{transparent:true,opacity:.50,depthWrite:false}),40)]
-const shoeLight=strip(basic(0xffc337,{transparent:true,opacity:.85,blending:T.AdditiveBlending,depthWrite:false}),28)
+// Sample the actual wrist and toe paths from Ballet. Cache only rig-space
+// points, never screen positions, so pause, seek and camera turns are safe.
+const trailSteps=16,jointFrames=[]
+const ribbons=['HandL','HandR','ToeL','ToeR'].map((name,i)=>{
+ const mat=basic(i<2?0xffd460:0xffefae,{transparent:true,depthWrite:false})
+ return {bone:g.scene.getObjectByName(name),mat,draw:strip(mat,trailSteps),
+  path:Array.from({length:trailSteps+1},()=>V())}
+})
+function jointsAt(f,inverse){
+ if(!jointFrames[f]){
+  mixer.setTime(f/60)
+  actor.updateMatrixWorld(true)
+  jointFrames[f]=ribbons.map(({bone})=>V().setFromMatrixPosition(bone.matrixWorld).applyMatrix4(inverse))
+ }
+ return jointFrames[f]
+}
+function traceLimbs(dance,cycle,sec,m,energy){
+ const enabled=dance>=0&&dance<27.85&&!reducedMotion.matches&&flash>0
+ if(!enabled){
+  for(const r of ribbons)r.draw(0,0)
+  return
+ }
+ actor.updateMatrixWorld(true)
+ const inverse=actor.matrixWorld.clone().invert()
+ for(let j=0;j<=trailSteps;j++){
+  const beat=dance-j*.48/trailSteps
+  const pose=motion(beat,cycle),f=pose.pose*60
+  const first=jointsAt(floor(f),inverse),last=jointsAt(floor(f)+1,inverse)
+  // Carry the trail down the moving staircase during a sustained turn.
+  if(holdBeat(beat))pose.pos.copy(loc(beat-cycle))
+  const t=sec-(dance-beat)*(toSec(beat+1)-toSec(beat))
+  const e=contactAt(t)
+  pose.pos.y+=.018+(e?.departed?0:(1-pose.jump)*spring(e,t))
+  for(let i=0;i<ribbons.length;i++){
+   const v=ribbons[i].path[j]
+   v.lerpVectors(first[i],last[i],f-floor(f)).multiplyScalar(actor.scale.x).applyQuaternion(actor.quaternion)
+   v.add(j?pose.pos:actor.position)
+  }
+ }
+ mixer.setTime(m.pose)
+ const eye=cam.getWorldDirection(V()),normal=V()
+ ribbons.forEach(({path,mat,draw},i)=>{
+  const length=path[0].distanceTo(path[6])+path[6].distanceTo(path[trailSteps])
+  const gain=smooth(length/.85)*smooth(dance/.32)*(.5+.5*flash)
+  mat.opacity=gain*(i<2?.89:.71)
+  draw(0,gain>.02?1:0,(q,t)=>{
+   const j=Math.round(t*trailSteps),v=path[j]
+   const width=(i<2?.033:.023)*(1+.22*energy)*(1-t)**.7
+   normal.subVectors(path[min(trailSteps,j+1)],path[max(0,j-1)]).cross(eye).normalize().multiplyScalar(width)
+   // Slide older samples down the view ray without changing the projected
+   // curve. This lets the face occlude the ribbon as the hands open.
+   const point=v.clone().lerp(cam.position,-.13*smooth(t/.23))
+   return [point.clone().sub(normal),point.add(normal)]
+  })
+ })
+}
+function holdBeat(b){return layout.some(n=>n.len&&b>=n.b&&b<n.b+n.len)}
 // Side stacks with independent diaphragms pass the camera as the player climbs.
 const speakers=group(S),drums3=[],black=lit(0x200d1a),coneMat=lit(0x333042),brass=lit(0x9e4918)
 const cab=new T.CylinderGeometry(.93,.89,.36,48),cone=new T.ConeGeometry(.75,.29,40,1,true),cap=new T.SphereGeometry(.28,24,12)
@@ -594,7 +649,9 @@ function makePulse(){
     float core=1.-smoothstep(.008,.035+phase*.018,abs(x));
     float glow=exp(-9.*abs(x))*.76 + exp(-11.*abs(edge))*.65;
     float glint=pow(abs(pt.x)/max(r,.001),6.);
-    float light=glow+core*(.82+.5*glint);
+    float echo=1.-smoothstep(.009,.029,abs(edge-.39*t));
+    float afterglow=(1.-smoothstep(.36,.68,r))*.7;
+    float light=glow+core*(.82+.5*glint)+echo*.72+afterglow;
     gl_FragColor=vec4(tint + vec3(.65,.64,.60)*core, min(1.,light*gain*(1.-phase)*(1.-phase)));
    }`
  })
@@ -677,6 +734,16 @@ function impact(s,cycle){
  const v=padPos(p.beat,cycle,s)
  const [x,y]=screen(v),big=p.accent,k=age/p.life,h=Math.sqrt(k),amp=Math.min(1,p.life/.27)*(p.release?1.38:big?1.2:1)*(p.perfect?1:.78)*(.54+.77*flash)
  const c=p.bridge?'#ff88ba':'#ffda36'
+ // Keep the old disc lit after takeoff. Project rings on its own plane.
+ if(!p.departed&&flash>0){
+  ctx.save()
+  const size=pads.find(o=>o.n.b===p.beat).p.scale.x
+  ctx.globalAlpha=flash*min(1,4*(1-k))*p.strength
+  drawGlow(x,y,151*size,c,.75,.39)
+  ctx.lineWidth=4;ctx.strokeStyle=c
+  ctx.beginPath();discPath(v,.65*size);ctx.stroke()
+  ctx.restore()
+ }
  ctx.save();ctx.globalAlpha=(1-k)**1.65
  if(p.departed){
   ellipse(x,y,55+55*h,c,8*(1-k),.46)
@@ -707,11 +774,12 @@ function impact(s,cycle){
  // and the delayed spray leave the next target visible.
  const wave=cl(k/.72)
  ctx.save();ctx.globalAlpha*=1-wave
- ellipse(x,y,93+wave*290*amp,'#ffda52',23*(1-wave),.46)
+ ctx.beginPath();discPath(v,.64+wave*1.18*amp)
+ ctx.strokeStyle=c;ctx.lineWidth=16*(1-wave)+1;ctx.stroke()
  ctx.fillStyle=white;ctx.beginPath();ctx.ellipse(x,y,big?80:55,big?30:21,0,0,TAU);ctx.fill()
  ctx.restore()
- ellipse(x,y,83+h*189*amp,c,13*(1-k),.39)
- ellipse(x,y,88+h*147*amp,white,3,.39)
+ ctx.beginPath();discPath(v,.56+h*.72*amp)
+ ctx.strokeStyle=c;ctx.lineWidth=10*(1-k);ctx.stroke()
  for(let j=0;j<(big?38:23);j++){
   const a=j*2.4,r=(74+(j%6)*29)*(1-(1-k)**3)*amp
   ctx.save();ctx.translate(x+cos(a)*r,y+sin(a)*r*.39-(j%7*21+37)*4*k*(1-k));ctx.rotate(a+4*k)
@@ -883,24 +951,7 @@ function frame(sec,ms){
   band.material=n.len||n.tail?pinkRim:d<-.24||n.b<target&&b>=n.b+.11?dim:n.b===next?.b||n.b===preview?rim:edge
   p.rotation.y=-.93*d+now*(1.4+2*pulse)
  }
- for(let i=0;i<2;i++){
-  const spin=dance*TAU+now*.8
-  trails[i](0,menu||hold||m.jump>.005||hit>0?1:0,(q,t)=>{
-   let a=spin-t*4.75+i*PI,r=.66+.31*t
-   let old=menu?m.pos.clone():motion(dance-t*.78,cycle).pos
-   // Keep the arc behind the dancer so the face and supporting leg stay clear.
-   old.y+=.77-.51*t+.18*sin(a);old.x+=cos(a)*r;old.z+=sin(a)*r-1.12
-   let width=(1-t)**.69*(i?.024:.043)*(menu||hold?1:cl(m.jump*2+hit))
-   return [old,old.clone().add(V(.023*width,width,.01))]
-  })
- }
- // Light follows the recent jump arc, so seeking and resuming cannot
- // draw a stray streak across the screen.
- shoeLight(0,!menu&&combo>=5&&!hold&&dance<27.8?1:0,(q,t)=>{
-  const foot=motion(dance-.78*t,cycle).pos
-  foot.y+=.11+.08*sin(t*PI)
-  return [foot,foot.clone().add(V(0,(1-t)**1.5*(.077+energy*.09),0))]
- })
+ traceLimbs(dance,cycle,sec,m,energy)
  if(studio)lightContact(act,sec)
  R.render(S,cam)
  ctx.clearRect(0,0,720,1280)
