@@ -43,7 +43,8 @@ function inputTime(event){
  return delay>0&&delay<=160?now-delay/1000:now
 }
 const points=value=>String(value).padStart(6,'0')
-const perfectSec=.085,windowSec=.16,epsilon=1e-8,launchPhase=.22
+const perfectSec=.085,windowSec=.16,epsilon=1e-8,launchPhase=.22,releaseWindow=.14
+const canRelease=(n,s)=>s>=n.end-releaseWindow-epsilon
 const timing=err=>Math.abs(err)<.022?'正中':(err<0?'早 ':'晚 ')+Math.round(Math.abs(err)*1000)+' ms'
 function results(){
  const perfect=count(1),good=count(.65),miss=count(0)
@@ -322,7 +323,7 @@ function release(key,event){
   holding.id=null;$('#cue').textContent='按住屏幕或打击键，接上粉桥';return
  }
  if(state!='play'||!holding||holding.id!==key)return
- const s=inputTime(event),ok=s>=holding.end-.14-epsilon
+ const s=inputTime(event),ok=canRelease(holding,s)
  judge(holding,ok?holding.q:0,s,ok?'':'松早了')
 }
 $('#go').onclick=()=>{if(state=='pause')pause();else if(state==='end'||state==='menu')start()}
@@ -448,9 +449,11 @@ const path=(w,offset=0,h=0)=>q=>{
  return [p.clone().addScaledVector(r,offset-w),p.addScaledVector(r,offset+w)]
 }
 const cable=strip(basic(0xb66a26),192),filament=strip(basic(0xffce60),192)
-const bridge=strip(basic(0xbd2564)),rails=[strip(pinkRim),strip(pinkRim)],bridgeLight=strip(basic(0xff99ca)),bars=[]
-for(let i=0;i<22;i++)bars.push(mesh(board,new T.BoxGeometry(1.02,.04,.025),rim))
-const trails=[strip(basic(0xffc849,{transparent:true,opacity:.88,depthWrite:false}),40),strip(basic(0xfff3af,{transparent:true,opacity:.84,depthWrite:false}),40)]
+const bridge=strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
+const rails=[strip(pinkRim),strip(pinkRim)],bridgeLight=strip(basic(0xffaccc),12),bars=[]
+const passedBar=basic(0x75304b),aheadBar=basic(0xffb0c7)
+for(let i=0;i<16;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
+const trails=[strip(basic(0xffc849,{transparent:true,opacity:.63,depthWrite:false}),40),strip(basic(0xfff3af,{transparent:true,opacity:.50,depthWrite:false}),40)]
 const shoeLight=strip(basic(0xffc337,{transparent:true,opacity:.85,blending:T.AdditiveBlending,depthWrite:false}),28)
 // Side stacks with independent diaphragms pass the camera as the player climbs.
 const drums3=[],black=lit(0x200d1a),coneMat=lit(0x333042),brass=lit(0x9e4918)
@@ -565,8 +568,12 @@ function motion(b,cycle){
  const a=layout[i],d=layout[i+1],span=d.b-a.b,u=cl((b-a.b)/span)
  const launch=notes[a.source],run=launch?.streak||0
  const t=cl((u-launchPhase)/(1-launchPhase)),travel=smooth(t),jump=4*t*(1-t)
+ // Clips 14–17 form a continuous four-beat phrase. Use it only where
+ // the chart has four uninterrupted full steps, never on a half-beat.
+ const linked=b>=0&&b<4||b>=8&&b<12
  // A broad leap into each downbeat, smaller linking steps between accents.
  let clip=span<.8?7:[0,1,2,8,0,3,9,10][d.b%8]
+ if(linked)clip=14+a.b%4
  if(clip===10&&run>=3)clip=11
  if(a.len)return {pos:loc(0),pose:(launch?.double?12:4)+u,jump:0,angle:.08}
  if(b< -1)return {pos:loc(-1-cycle),pose:5+smooth((b+5.8)/4.8),jump:0,angle:.08}
@@ -578,7 +585,7 @@ function motion(b,cycle){
   return {pos,pose:(curtain?13:6)+min(.75,t),jump:smooth(t),angle:.08}
  }
  let pos=loc(a.b-cycle).lerp(loc(d.b-cycle),travel)
- const lift=span<.8?.26:clip===0?.87:clip===1||clip===11?.94:clip===8?.66:.57
+ const lift=linked?[.43,.82,1.01,.54][clip-14]:span<.8?.26:clip===0?.87:clip===1||clip===11?.94:clip===8?.66:.57
  // Blend in the earned extension only once the takeoff has been judged.
  const extension=run?smooth((b-toBeat(launch.at))/.3)*min(1,run/8):0
  pos.y+=jump*lift*(1+.21*extension)
@@ -621,10 +628,13 @@ function frame(sec,ms){
  // for the two adjacent half-beats, so the next disc stays in view.
  const follow=menu||reducedMotion.matches?0:m.jump
  const kick=haptics&&!reducedMotion.matches?power:0
- const sway=.29*sin(cycle*.58)
+ // Ease toward the outside of the turn and keep the next disc to the
+ // right. Never rotate the camera with the dancer's pirouette.
+ const drift=menu||reducedMotion.matches?0:sin(.5*cycle-.4)
+ const sway=.32*drift
  cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.27)
- cam.lookAt(.06+.06*follow,1.65+.094*follow,0)
- cam.rotateZ(.015*sin(cycle*.68)+kick*.012)
+ cam.lookAt(.115+.045*follow+.085*drift,1.65+.07*follow,0)
+ cam.rotateZ(.009*drift+kick*.012)
  cam.setViewOffset(720,1280,0,menu?49:61+kick*9,720,1280);cam.updateMatrixWorld()
  // Small sideways check on a miss. Ease back before the next contact.
  const slip=cl((sec-missAt)/.205)
@@ -644,13 +654,18 @@ function frame(sec,ms){
  const preview=upcoming&&upcoming.b-b<1.65?upcoming.b:null
  const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-1.5&&n.b<cycle+5.85)
  const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(6.35,left+bridgeNote.len):0
- bridge(left,right,path(.52,0,-.047));rails[0](left,right,path(.027,-.52));rails[1](left,right,path(.027,.52))
- bridgeLight(0,hold?max(0,right):0,path(.36,0,-.036))
+ // The untraversed section carries the bright rails. Leave a muted
+ // ribbon behind the feet and a short moving highlight on the next stripe.
+ const front=max(0,left)
+ pastBridge(left,min(0,right),path(.52,0,-.047))
+ bridge(front,right,path(.52,0,-.047))
+ rails[0](front,right,path(.027,-.52));rails[1](front,right,path(.027,.52))
+ bridgeLight(front,hold?min(right,front+.16):front,path(.47,0,-.036))
  bars.forEach((o,i)=>{
   o.visible=!!bridgeNote
   if(!o.visible)return
-  let q=left+(i+.5)/11;o.visible=q<right;o.position.copy(loc(q));o.position.y-=.023;o.rotation.y=arc*q-.26-PI/2
-  o.material=q<0?dim:rim
+  let q=left+(i+.5)*bridgeNote.len/bars.length;o.visible=q<right;o.position.copy(loc(q));o.position.y-=.023;o.rotation.y=arc*q-.26-PI/2
+  o.material=q<0?passedBar:q<.26&&hold?rim:aheadBar
  })
  for(let {p,n,band,scale} of pads){
   const d=n.b-cycle
@@ -668,8 +683,9 @@ function frame(sec,ms){
   trails[i](0,menu||hold||m.jump>.005||hit>0?1:0,(q,t)=>{
    let a=spin-t*4.75+i*PI,r=.66+.31*t
    let old=menu?m.pos.clone():motion(dance-t*.78,cycle).pos
-   old.y+=1.04-.64*t+.24*sin(a);old.x+=cos(a)*r;old.z+=sin(a)*r
-   let width=(1-t)**.69*(i?.036:.065)*(menu||hold?1:cl(m.jump*2+hit))
+   // Keep the arc behind the dancer so the face and supporting leg stay clear.
+   old.y+=.77-.51*t+.18*sin(a);old.x+=cos(a)*r;old.z+=sin(a)*r-1.12
+   let width=(1-t)**.69*(i?.024:.043)*(menu||hold?1:cl(m.jump*2+hit))
    return [old,old.clone().add(V(.023*width,width,.01))]
   })
  }
@@ -706,20 +722,21 @@ function frame(sec,ms){
   ctx.beginPath();discPath(accepted.position,(.28+.34*fraction)*accepted.scale.x)
   ctx.strokeStyle=white;ctx.lineWidth=4;ctx.stroke()
  }
+ // Keep the release cue at the supporting foot. Use the same threshold
+ // as input handling so a displayed release is always accepted.
  if(hold&&sec>=holding.s){
-  const [x,y]=screen(landing)
+  const [x,y]=screen(landing),ready=canRelease(holding,sec)
+  const progress=cl((sec-holding.s)/(holding.end-releaseWindow-holding.s))
+  const radius=106
   ctx.save()
-  ctx.globalAlpha=.52+.45*charge
-  drawGlow(x,y,104+72*charge,'#ff3680',.64,.45)
-  ctx.shadowColor=pink;ctx.shadowBlur=9
-  // Draw the front of the charge coil beneath the dancer's knees.
-  for(let i=0;i<3;i++){
-   const t=(charge*2+i/3)%1
-   ctx.globalAlpha=(1-t)*(.46+charge*.54)
+  drawGlow(x,y,126,ready?'#ffd594':'#ff3680',.43,.37)
+  ctx.lineCap='round'
+  for(const [fraction,col,width] of [[1,'#381026',12],[progress,ready?lime:pink,8]]){
    ctx.beginPath()
-   ctx.ellipse(x,y-t*86,77+21*t,30+9*t,0,.04,PI-.04)
-   ctx.strokeStyle=i===0?white:pink;ctx.lineWidth=4+charge*3;ctx.stroke()
+   ctx.ellipse(x,y,radius,48,0,PI,PI*(1-fraction),true)
+   ctx.strokeStyle=col;ctx.lineWidth=width;ctx.stroke()
   }
+  text(ready?'松手':'按住',x,y+91,ready?34:29,ready?lime:white)
   ctx.restore()
  }
  if(energy===1){
@@ -750,7 +767,7 @@ function frame(sec,ms){
    ctx.strokeStyle=white;ctx.lineWidth=5;ctx.stroke()
    if(!hold&&Math.abs(next.s-sec)<=windowSec)drawGlow(x,y,r*1.3,c,.58,.43)
    ctx.restore()
-   if(next.len)text(hold?'按住':'长按',x,bottom+30,28,white)
+   if(next.len&&!hold)text('长按',x,bottom+30,28,white)
    if(!hold&&d>0){
     ctx.fillStyle=white;ctx.beginPath();ctx.moveTo(x-11,y-29);ctx.lineTo(x+11,y-29);ctx.lineTo(x,y-14);ctx.fill()
    }
@@ -773,10 +790,7 @@ function frame(sec,ms){
   let count=Math.ceil(-b)
   text(count>3?'准备':count,360,460,count>3?52:92,lime)
   text('白圈收至碟边时点按',360,1160,31)
- }else if(hold){
-  text('HOLD',96,448,37,pink)
-  ctx.fillStyle='#3f142e';ctx.fillRect(40,464,110,7);ctx.fillStyle=pink;ctx.fillRect(40,464,110*charge,7)
- }else if(sec-stamp<.34){
+ }else if(!hold&&sec-stamp<.34){
   let k=cl((sec-stamp)/.34)
   ctx.save();ctx.globalAlpha=cl((1-k)*2)
   text(msg,161,1140-43*k,39+11*hit,combo?lime:'#ff7974');if(sub&&sub!=='正中')text(sub,161,1180-43*k,27);ctx.restore()
@@ -808,7 +822,7 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=false
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,renderWidth,draw:R.info.render.calls}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}

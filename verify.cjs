@@ -44,6 +44,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
    assert.deepEqual(fast.map(e=>e.contact),[18,18.5,21,21.5])
    assert.ok(fast.every(e=>e.life>0&&e.life<.20))
   }
+  if(j===14||j===15)assert.equal((await read()).releaseReady,j===15)
   if(j===11||j===14||j===19){
    const clip=await p.evaluate(t=>Math.floor(qa.dance(t).pose),t)
    assert.equal(clip,({11:11,14:12,19:13})[j])
@@ -124,6 +125,36 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  assert.equal(await p.textContent('#trend'),'还没有命中')
  assert.equal(await p.locator('#plot .miss').count(),26)
  assert.equal(await p.isVisible('#apply'),false)
+ // Both phrases progress through the same continuous four seconds of animation.
+ const dances=await p.evaluate(()=>[0,8].map(start=>{
+  const times=qa.notes.slice(start,start+4).map(n=>n.s)
+  return {
+   clips:times.map(t=>Math.floor(qa.dance(t+.26).pose)),
+   joins:times.slice(1).map(t=>qa.dance(t+.001).pose-qa.dance(t-.001).pose)
+  }
+ }))
+ for(const d of dances){
+  assert.deepEqual(d.clips,[14,15,16,17])
+  assert.ok(d.joins.every(delta=>delta>0&&delta<.005))
+ }
+ // The cue and the actual tail judgement must switch together on both bridges.
+ for(const early of [true,false]){
+  await retry()
+  const bridges=await p.evaluate(early=>{
+   const states=[]
+   for(const n of qa.notes.filter(note=>note.len)){
+    qa.step(n.s);qa.down('test')
+    qa.step(n.end-(early?.141:.140))
+    const cue=qa.read().releaseReady
+    qa.release('test')
+    qa.step(n.end+.02)
+    states.push([cue,n.grade,qa.read().holding])
+   }
+   qa.step(16.01)
+   return states
+  },early)
+  assert.deepEqual(bridges,Array(2).fill([!early,early?0:1,false]))
+ }
  // Start fresh on the short chart and replay the same landing at five offsets.
  await p.evaluate(()=>{localStorage.removeItem('sfVibrate');localStorage.removeItem('sfOffset')})
  await launch.openGame(p,'?sample=1')
