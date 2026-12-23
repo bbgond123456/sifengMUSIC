@@ -2,6 +2,7 @@ node_modules/
 check/*
 !check/browser.cjs
 !check/live.cjs
+!check/input-order.cjs
 !check/movie.cjs
 *.blend1
 *.mp4
