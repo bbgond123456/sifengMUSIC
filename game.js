@@ -17,13 +17,16 @@ const sample=!review&&params.get('sample')==='1'
 const studio=!review&&(params.get('look')??document.documentElement.dataset.look)==='1'
 if(studio)main.classList.add('studio')
 const fast=!sample&&params.get('chart')==='fast'
-const lastBeat=sample?8:lastKick,limit=sample?6.75:16,bestKey=sample?'sfDropSample':fast?'sfDrop':'sfKick'
-const scoreNotes=()=>chart(lastBeat,fast)
+const remix=!sample&&!fast&&!studio&&!concert&&params.get('chart')!=='classic'
+const stages=!studio&&!concert&&!sample
+const gates=[5,10,20],acts=['黄金耳道','午夜蓝调','霓虹回旋','日出狂欢']
+const lastBeat=sample?8:lastKick,limit=sample?6.75:16,bestKey=sample?'sfDropSample':fast?'sfDrop':remix?'sfRemix':'sfKick'
+const scoreNotes=()=>chart(lastBeat,fast,remix)
 let state='menu',muted=false,ac,bus,track,drums,guide,buffer,source,origin,notes=[]
 let score=0,earned=0,best=0,combo=0,holding=null,keys=new Set(),fxAt=-100,pressAt=-100,stamp=-100,strays=0,lock=false,bursts=[],msg='',sub='',cursor=0
 let offset=0,flash=.56,vol=.77,guideLevel=.72,frozen=0,refresh=true,samples={},sustain=null
 
-let streak=0,missAt=-100
+let actStart=[],sceneMix=0,streak=0,missAt=-100
 let resumeTimer,remaining=0,newRecord=false,roundOffset=0
 let clockOverride=null
 // currentTime is the head of the render queue. Judge against the sound
@@ -223,19 +226,23 @@ function detail(open){
 $('#detail').onclick=()=>detail($('#chart').hidden)
 function ui(){
  const menu=state==='menu',playing=state==='play'||state==='resume',end=state==='end'
- main.classList.toggle('menu',menu);main.classList.toggle('end',end)
+ main.className=state+(studio?' studio':'')
  $('section').hidden=playing;$('#pause').hidden=!playing;$('#resume').hidden=state!=='resume'
  $('#again').hidden=menu;$('#settings').hidden=playing;$('#panel').hidden=true
- $('#best').textContent=(end&&newRecord?'新纪录　':'GOLDEN EAR   /   BEST ')+points(highScore)
- $('#go').disabled=false;$('#go').textContent=menu?'开打　▶':end?'再来一局　↻':'继续　▶'
+ $('#best').textContent=(end&&newRecord?'新纪录　':'BEST   ')+points(highScore)
+ $('#go').disabled=false;$('#go').textContent=menu?'开始演出':end?'再来一局':'继续'
  $('#info').hidden=end;$('#results').hidden=!end
  $('#subtitle').hidden=!end
  if(end){results();detail(false)}
  else if(!playing){
-  $('h1').textContent=menu?'司凤升天':'暂停'
-  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':concert?'黄金耳道　/　共鸣舞台':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
-  $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?(fast?'白圈收至碟边时，':'跟着底鼓，')+'<b>点屏幕或按空格</b><br><span style="color:#ff92cc">粉色长桥</span>　按住直到桥尾　·　16 秒':
-   points(score)+' 分　'+combo+' 连击<br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
+  $('h1').innerHTML=menu?'司凤<em>升天</em>':'暂停'
+  const variation=sample?'手感小样':concert?'共鸣舞台':studio?'舞台小样':fast?'加速半拍':'128 BPM　16s'
+  $('h2').textContent=menu?'黄金耳道　/　'+variation:'PAUSED'
+  const options=stages&&!fast?'<div id="mode">'+[['classic','经典 · 24 拍'],['remix','变奏 · 26 拍']].map(([id,label])=>
+   '<a href="?chart='+id+(review?'&ui=1&view=menu':'&ui=0')+'"'+(remix===(id==='remix')?' aria-current="page"':'')+'>'+label+'</a>').join('')+'</div>':''
+  $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?
+   '<div id="guide"><span><i></i>点按</span>'+(remix?'<span><i class="triple"></i>连点三下</span>':'')+'<span><i class="long"></i>按住到尾</span></div>'+options:
+   '<b>'+points(score)+' 分　'+combo+' 连击</b><br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
  }
  $('#again').textContent=end?'回首页':'重新开始'
  refresh=true
@@ -259,7 +266,7 @@ async function start(){
  source?.stop();stopRise();await ac.resume()
  buffer??=await ac.decodeAudioData(Uint8Array.from(atob('SONGDATA'),c=>c.charCodeAt(0)).buffer)
 
- notes=scoreNotes();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=-100;keys.clear()
+ notes=scoreNotes();actStart=[];sceneMix=0;bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=-100;keys.clear()
  bus.gain.value=muted?0:.91;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.81;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=0
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
@@ -318,6 +325,9 @@ function judge(n,value,s,reason=''){
  if(!value)missAt=s
  n.done=true;n.grade=value;earned+=value
  combo=value?combo+1:0;best=Math.max(best,combo);score+=Math.round(value*(n.len?1500:1000)*(1+Math.min(30,combo)*.01))
+ // Keep unlocked scenery through a broken chain. Only the ear and score
+ // multiplier reset. Early inputs wait for the audible contact.
+ if(stages&&gates[actStart.length]===combo)actStart.push(max(s,n.end))
  stamp=s;msg=reason||(value===1?'PERFECT':'GOOD')
  sub=value?timing(n.err):''
  if(value)punch(n,s,held)
@@ -377,7 +387,7 @@ function down(key,event){
  }
 
  n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
- if(n.len){holding=n;n.id=key;n.q=q;n.double=q===1&&streak>=3;n.roll=toSec(n.b+1);stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
+ if(n.len){holding=n;n.id=key;n.q=q;n.double=q===1&&streak>=3;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
  else judge(n,q,s)
 }
 function release(key,event){
@@ -393,8 +403,11 @@ $('#go').onclick=()=>{if(state=='pause')pause();else if(state==='end'||state==='
 $('#again').onclick=()=>{if(state=='end'){state='menu';ui()}else if(state==='pause')start()}
 
 $('#pause').onclick=pause
-$('#sound').onclick=()=>{muted=!muted;if(bus)bus.gain.value=muted?0:.91;$('#sound').textContent=muted?'静音':'有声'}
+$('#sound').onclick=()=>{muted=!muted;if(bus)bus.gain.value=muted?0:.91;$('#sound').setAttribute('aria-pressed',String(muted))}
 $('#settings').onclick=()=>$('#panel').hidden=!$('#panel').hidden
+main.addEventListener('pointerdown',e=>{
+ if(!e.target.closest('#settings,#panel'))$('#panel').hidden=true
+})
 const hapticButton=$('#vibrate')
 function showHaptics(){
  hapticButton.textContent=(navigator.vibrate?'振动与回弹':'画面回弹')+(haptics?'　开':'　关')
@@ -432,7 +445,7 @@ onkeydown=e=>{
  let k=e.code
  if(k=='KeyM')return $('#sound').click()
  if(k=='Escape')return pause()
- if(k==='Enter'&&e.target.matches?.('button'))return
+ if(k==='Enter'&&e.target.matches?.('button,a'))return
  if(state!='play'&&state!=='resume'){if(k=='Space'||k=='Enter'){e.preventDefault();$('#go').click()}return}
  if(['KeyF','ArrowLeft','KeyJ','ArrowRight','Space'].includes(k)){e.preventDefault();down(k,e)}
 }
@@ -474,7 +487,7 @@ function ellipse(x,y,r,col,w=3,sy=.34){
 S.fog=new T.Fog(0x401621,10.4,19.6)
 const beams=$('#beams')
 const SKY=$('#sky');$('#outer').style.backgroundImage='url('+SKY.src+')'
-const showConcert=concert?await concertStage(S,SKY):null
+const showConcert=concert||stages?await concertStage(S,SKY):null
 const arc=.84,rise=.63,rad=1.98
 function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
 const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,roughness:.22}),edge=basic(0xffce71),hot=basic(0xff5da7)
@@ -487,13 +500,14 @@ for(const pad of layout){
  if(pad.b>=0&&!pad.tail)sourceIndex++
  pad.source=sourceIndex
 }
+const quick=basic(0x55f7ee)
 const pads=layout.map((n,i)=>{
  const p=group(board),h=n.len||n.tail
  mesh(p,base,side,0,-.052)
  mesh(p,face,vinyl).rotation.x=-PI/2
  let band=tor(p,.68,.016,h?pinkRim:edge)
  tor(p,.659,.009,h?hot:gold,-.084)
- mesh(p,new T.CircleGeometry(.214,32),h?hot:gold,0,.005).rotation.x=-PI/2
+ mesh(p,new T.CircleGeometry(.214,32),h?hot:n.burst?quick:gold,0,.005).rotation.x=-PI/2
  mesh(p,new T.CircleGeometry(.041,16),hole,0,.01).rotation.x=-PI/2
  tor(p,.21,.005,rim,.012)
  const small=layout[i-1]?.b===n.b-.5||layout[i+1]?.b===n.b+.5
@@ -944,13 +958,22 @@ function frame(sec,ms,previewAge){
  const sliding=!!sustainNote&&sec>=sustainNote.s&&sec<sustainNote.end
  const midAge=sliding?sec-toSec(sustainNote.b+1):-1
  const mid=midAge>=0?Math.exp(-16*midAge):0
- const energy=menu||combo<10?0:combo>=20?1:.55
+ const phase=actStart.filter(t=>t<=sec).length
+ const elapsed=phase?sec-actStart[phase-1]:Infinity
+ const still=reducedMotion.matches||!flash
+ sceneMix=phase&&!(still||review)?phase-1+smooth(elapsed/.39):phase
+ const energy=stages?sceneMix/3:combo<10?0:combo>=20?1:.55
+ const blue=cl(1-abs(sceneMix-1)),neon=cl(1-abs(sceneMix-2)),sun=cl(sceneMix-2)
+ if(stages){
+  S.fog.color.set(0x401621).lerp(new T.Color(0x151d45),blue).lerp(new T.Color(0x681351),neon).lerp(new T.Color(0xa44420),sun)
+  brass.color.set(0x9e4918).lerp(new T.Color(0x478ce4),blue).lerp(new T.Color(0xe23284),neon).lerp(new T.Color(0xffbe44),sun)
+ }
  const m=motion(dance,cycle),landing=loc(0)
  if(menu){m.pos.set(-.24,.21+.08*sin(now*2),2.08);m.pose=6.75;m.angle=.05+.23*sin(now*1.65)}
  environment(menu?0:b,cycle,power,now,energy,charge)
  if(showConcert){
-  const level=menu||reducedMotion.matches?0:flash
-  showConcert.update(b,cycle,level,charge,act?.release?age:-1,lastBeat)
+  const level=still?0:flash*(concert?1:cl(sceneMix)*.74)
+  showConcert.update(b,cycle,level,charge,act?.release?age:-1,lastBeat,sceneMix,still)
  }
  // Aim through the landing area. Keep impact zoom small, particularly
  // for the two adjacent half-beats, so the next disc stays in view.
@@ -964,10 +987,14 @@ function frame(sec,ms,previewAge){
  const sway=(studio?.14:.32)*drift
  cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.27)
  const aim=V(.115+.045*follow+(studio?.04:.085)*drift,1.65+.07*follow,0)
- const yaw=studio&&!menu?-.42:0
+ const yaw=studio?-.42:still?0:-.34*blue-.12*neon-.41*sun
+ if(!still){
+  cam.position.y+=.72*blue-.38*neon+.26*sun
+  cam.position.z+=.61*blue-.26*neon+.36*sun
+ }
  if(yaw){
   // Pivot around the supporting foot so the bridge turns into depth.
-  cam.position.z+=.22
+  cam.position.z-=.52*yaw
   const axis=V(0,1,0)
   for(const v of [cam.position,aim])v.sub(landing).applyAxisAngle(axis,yaw).add(landing)
  }
@@ -977,7 +1004,7 @@ function frame(sec,ms,previewAge){
  }
  cam.lookAt(aim)
  cam.rotateZ(.009*drift+kick*.012)
- cam.setViewOffset(720,1280,yaw?-24:0,menu?49:61+kick*9+rebound*13,720,1280);cam.updateMatrixWorld()
+ cam.setViewOffset(720,1280,57*yaw,menu?49:61+kick*9+rebound*13,720,1280);cam.updateMatrixWorld()
  // Small sideways check on a miss. Ease back before the next contact.
  const slip=cl((sec-missAt)/.205)
  const wobble=menu||reducedMotion.matches?0:sin(TAU*slip)*(1-slip)**2
@@ -992,7 +1019,7 @@ function frame(sec,ms,previewAge){
  glow.intensity=menu?2.4:hold&&sec>=holding.s?3.5+charge*6:(act?.departed?0:hit*10*flash)+energy*1.5
  if(studio&&!menu)glow.intensity*=.58
  let start=max(-1-cycle,-1.6),until=min(lastBeat-cycle,6.35)
- const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-1.5&&n.b<cycle+5.85)
+ const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-(remix?.6:1.5)&&n.b<cycle+5.85)
  const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(6.35,left+bridgeNote.len):0
  const wireY=-.28
  // Route the cable below both the levelled vinyl and its spring travel.
@@ -1047,7 +1074,7 @@ function frame(sec,ms,previewAge){
   let pulse=act?.beat===n.b?hit*act.strength:0
   const size=menu&&n.b===-1?1.31:scale*(1-.040*max(0,d))*smooth((6.35-d)*1.05)*smooth((d+1.55)*1.9)
   p.scale.set(size*(1+.126*pulse),size,size*(1+.126*pulse))
-  band.material=n.len||n.tail?pinkRim:d<-.24||n.b<target&&b>=n.b+.11?dim:n.b===next?.b||n.b===preview?rim:edge
+  band.material=n.len||n.tail?pinkRim:d<-.24||n.b<target&&b>=n.b+.11?dim:n.b===next?.b||n.b===preview?rim:n.burst?quick:edge
   p.rotation.y=-.93*d+now*(1.4+2*pulse)
  }
  traceLimbs(dance,cycle,sec,m,energy)
@@ -1115,7 +1142,7 @@ function frame(sec,ms,previewAge){
  if(next){
   const d=target-b,p=pad.p.position
   const [x,y]=screen(p),r=Math.abs(screen(p.clone().add(V(.68*pad.scale,0,0)))[0]-x)
-  const c=next.len?pink:lime
+  const c=next.len?pink:next.burst?'#63ffed':lime
   if(d<1.42||hold){
    const k=cl(d/(hold?next.len:1))
    const mul=1+k*(studio?(hold?.40:.51):(hold?.56:.84))
@@ -1129,13 +1156,23 @@ function frame(sec,ms,previewAge){
    ctx.strokeStyle=white;ctx.lineWidth=5;ctx.stroke()
    if(!hold&&Math.abs(next.s-sec)<=windowSec)drawGlow(x,y,r*1.3,c,studio?.23:.58,.43)
    ctx.restore()
-   if(next.len&&!hold)text('长按',x,bottom+30,28,white)
+   if(next.len&&!hold)text(next.len===1?'短桥':'长桥',x,bottom+30,28,white)
+   if(next.burst&&!hold){
+    for(let j=1;j<=3;j++){
+     ctx.fillStyle=j<next.burst?'#4d5d64':j===next.burst?white:c
+     ctx.beginPath();ctx.arc(x+(j-2)*19,bottom+19,j===next.burst?7:5,0,TAU);ctx.fill()
+    }
+   }
    if(!hold&&d>0){
     ctx.fillStyle=white;ctx.beginPath();ctx.moveTo(x-11,y-29);ctx.lineTo(x+11,y-29);ctx.lineTo(x,y-14);ctx.fill()
    }
   }
  }
- ctx.fillStyle='#351b24';ctx.fillRect(32,99,656,5);ctx.fillStyle=lime;ctx.fillRect(32,99,656*cl(sec/limit),5)
+ const accent=[lime,'#75deff','#ff79c3','#ffda4a'][phase]
+ const wash=ctx.createLinearGradient(0,0,0,192)
+ wash.addColorStop(0,'#0a0415f0');wash.addColorStop(1,'#0a041500')
+ ctx.fillStyle=wash;ctx.fillRect(0,0,720,192)
+ ctx.fillStyle='#ffffff3a';ctx.fillRect(33,110,654,5);ctx.fillStyle=accent;ctx.fillRect(33,110,654*cl(sec/limit),5)
  if(studio&&combo){
   text(combo,33,161,53+hit*6,lime,'left')
   const x=45+ctx.measureText(String(combo)).width
@@ -1144,8 +1181,11 @@ function frame(sec,ms,previewAge){
    ctx.fillStyle=combo>=[5,10,20][i]?lime:'#ffffff4d'
    ctx.fillRect(x+26*i,161,21,4)
   }
- }else text('黄金耳道',34,152,27,white,'left')
- text(String(score).padStart(6,'0'),686,155,40+hit*4,white,'right')
+ }else{
+  text(acts[phase],33,61,34,white,'left')
+  text('STAGE  0'+(phase+1),35,92,21,accent,'left')
+ }
+ text(points(score),588,77,49+hit*4,white,'right')
  if(!studio){
   const milestone=combo>=20?20:combo>=10?10:5
   const n=notes[cursor-1-(combo-milestone)]
@@ -1153,6 +1193,9 @@ function frame(sec,ms,previewAge){
   award.medal(ctx,age<0?milestone-1:combo,previewAge??age,reducedMotion.matches?0:flash)
  }
  if(combo&&!studio){
+  const scrim=ctx.createRadialGradient(89,338,6,89,338,97)
+  scrim.addColorStop(0,'#130b20c4');scrim.addColorStop(1,'#130b2000')
+  ctx.fillStyle=scrim;ctx.fillRect(0,240,190,200)
   if(energy)drawGlow(89,350,100,lime,energy*(.25+hit*.3))
   text(combo,89,355,76+hit*13,lime);text('COMBO',89,387,22)
   if(combo>=5){
@@ -1170,10 +1213,14 @@ function frame(sec,ms,previewAge){
  }else if(!hold&&sec-stamp<.34){
   let k=cl((sec-stamp)/.34)
   ctx.save();ctx.globalAlpha=cl((1-k)*2)
-  const labelY=(studio?1186:1140)-43*k
+  const labelY=(studio?1186:1119)-43*k
   text(msg,161,labelY,39+11*hit,combo?lime:'#ff7974');if(sub&&sub!=='正中')text(sub,161,labelY+40,27);ctx.restore()
  }
- if(next?.len&&!hold&&next.b-b<1.67&&next.b>b)text('粉桥　按住到末端',388,1234,31,'#ffc0dd')
+ if(!hold&&next&&next.b-b<1.68&&next.b>b){
+  const line=review?1167:1206
+  if(next.len)text(next.len===1?'短桥　按住一拍':'长桥　按住两拍',360,line,31,'#ffc0dd')
+  else if(next.burst)text('三连点　● ● ●',360,line,31,'#63ffed')
+ }
 }
 // UI samples use the real renderer and results layout without starting the
 // audio clock, dispatching input, or writing a score to local storage.
@@ -1192,15 +1239,18 @@ function reviewPage(view,level=10){
   Object.assign(n,{grade:1,done:true,err:0,at:n.end,streak:i+1})
   score+=Math.round((n.len?1500:1000)*(1+(i+1)*.01))
  }
- const t=notes[count-1].end+.21
- stamp=t-.21;msg='PERFECT'
+ actStart=gates.filter(k=>k<=count).map(k=>notes[k-1].end)
+ const t=count?notes[count-1].end+(notes[count]?.b-notes[count-1].b===.5?.10:.21):notes[0].s-.22
+ stamp=notes[count-1]?.end??-100;msg='PERFECT'
  newRecord=end
  highScore=score
  ui()
  $('#best').textContent=end?'示例成绩　'+points(score):'界面预览'
- $('#go').onclick=()=>location.search='?ui=0'
+ const gameLink=remix?'?ui=0':'?ui=0&chart=classic'
+ $('#switch a').href=gameLink
+ $('#go').onclick=()=>{if(view==='pause')reviewPage('play',level);else location.search=gameLink}
  $('#again').onclick=()=>reviewPage('menu')
- $('#pause').onclick=()=>reviewPage('pause')
+ $('#pause').onclick=()=>reviewPage('pause',level)
  $('#settings').hidden=true
  $('#sound').hidden=true
  if(view==='pause')$('#again').textContent='回首页'
@@ -1222,9 +1272,8 @@ if(review){
  for(const button of document.querySelectorAll('#levels button'))button.onclick=()=>reviewPage('play',parseInt(button.textContent))
  document.body.classList.add('review')
  $('#switch').hidden=false
- $('#switch a').href='?ui=0'
  for(const tab of document.querySelectorAll('[data-view]'))tab.onclick=()=>reviewPage(tab.dataset.view)
- reviewPage('end')
+ reviewPage(params.get('view')==='menu'?'menu':'end')
 }else ui()
 // Shed some 3D pixels after sustained slow frames. Keep the 2D timing
 // overlay at native resolution and never reallocate during a scored jump.
@@ -1251,7 +1300,7 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=review
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),concert:showConcert?.read()}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),stage:sceneMix,concert:concert?showConcert.read():undefined}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}

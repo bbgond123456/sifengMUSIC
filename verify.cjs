@@ -293,17 +293,60 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches)
  await p.evaluate(()=>qa.seek(15.55))
  assert.equal((await read()).concert.active,false)
+ // Default variation keeps the measured kicks, short holds and triplets.
+ await p.emulateMedia({reducedMotion:'no-preference'})
+ await launch.openGame(p)
+ await p.waitForSelector('#go:enabled',{timeout:60000})
+ await p.evaluate(()=>qa.seek(0))
+ await retry()
+ const remix=await p.evaluate(()=>{
+  const stages=[]
+  for(const [i,n] of qa.notes.entries()){
+   qa.step(n.s);qa.down('a')
+   qa.step(n.end-.06*(n.len>0));qa.release('a')
+   if(i===4){qa.seek(n.end-.02);stages.push(qa.read().stage)}
+   if([4,9,19].includes(i)){
+    qa.seek(n.end+.2);stages.push(qa.read().stage)
+    qa.seek(n.end+.41);stages.push(qa.read().stage)
+   }
+  }
+  qa.seek(16.01)
+  return {stages,holds:qa.notes.filter(n=>n.len).map(n=>n.len),
+   bursts:qa.notes.filter(n=>n.burst).map(n=>n.burst),score:qa.read().score}
+ })
+ assert.equal(remix.score,31830)
+ assert.deepEqual(remix.holds,[1,2,1,2])
+ assert.deepEqual(remix.bursts,[1,2,3,1,2,3,1,2,3,1,2,3])
+ assert.equal(remix.stages[0],0)
+ for(let i=0;i<3;i++){
+  assert.ok(remix.stages[2*i+1]>i&&remix.stages[2*i+1]<i+1)
+  assert.equal(remix.stages[2*i+2],i+1)
+ }
+ await retry()
+ await p.evaluate(()=>{
+  qa.seek(0)
+  for(const n of qa.notes.slice(0,5)){
+   qa.step(n.s);qa.down('a');qa.step(n.end);qa.release('a')
+  }
+  qa.seek(qa.notes[5].s+.2)
+ })
+ assert.equal((await read()).combo,0)
+ assert.equal((await read()).tier,0)
+ assert.equal((await read()).stage,1)
+ assert.equal(await p.evaluate(()=>localStorage.sfRemix),'31830')
+ await p.emulateMedia({reducedMotion:'reduce'})
  // The styling preview never starts audio or writes a result.
  const saved=await p.evaluate(()=>localStorage.sfKick)
  await launch.openGame(p,'?ui=1')
  await p.waitForSelector('#switch button',{timeout:60000})
- assert.equal(await p.textContent('h2'),'028180')
+ assert.equal(await p.textContent('h2'),'031830')
  await p.click('#detail')
  assert.ok(await p.isVisible('#chart'))
  await p.click('[data-view=play]')
- for(const [index,tier] of [[0,1],[1,2],[2,3]]){
+ for(const [index,tier] of [[0,0],[1,1],[2,2],[3,3]]){
   await p.locator('#levels button').nth(index).click()
   assert.equal((await read()).tier,tier)
+  assert.equal((await read()).stage,tier)
  }
  await p.click('[data-view=pause]')
  assert.equal(await p.textContent('h1'),'暂停')

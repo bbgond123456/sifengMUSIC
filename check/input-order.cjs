@@ -83,7 +83,7 @@ function cases(notes){
  for(const ms of [-150,-80,0,80,85,86,150,160,161])for(const d of [8,60,100,150])single('普通拍',4,ms,d)
  single('普通拍',4,80,150,true);single('普通拍',4,150,60,true)
  // 2 半拍：前一拍稍晚，后一拍准点。前一拍的按键不能算到后一拍头上
- for(const b of [18,21]){
+ for(const b of notes.filter(n=>n.b%1).map(n=>Math.floor(n.b))){
   const k=i(b),[n,m]=[notes[k],notes[k+1]]
   for(const [ms,d] of [[80,100],[80,150],[110,100]]){
    const at=n.s+ms/1000
@@ -92,7 +92,7 @@ function cases(notes){
   }
  }
  // 3 粉桥：起拍、桥尾松手
- for(const b of [12,24]){
+ for(const b of notes.filter(n=>n.len).map(n=>n.b)){
   const k=i(b),n=notes[k]
   for(const [ms,d] of [[80,60],[80,150],[150,60]]){
    const at=n.s+ms/1000
@@ -140,7 +140,7 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
   for(let i=0;i<600&&!await p.evaluate(()=>{V.tick();return !!window.qa&&!document.querySelector('#go').disabled});i++)await p.waitForTimeout(50)
   await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end})=>({b,s,len,end})))
  }
- const list=cases(await boot('')).filter(c=>c.group!=='半拍'),rows=[]
+ const list=cases(await boot('?chart=classic')).filter(c=>c.group!=='半拍'),rows=[]
  const go=async c=>{
   const first=await run(c,0),frame=await run(c,Math.round((c.wake-c.events[0][1])*1000)>=60?3:1)
   const ok=r=>same(r.grades,c.want.grades)&&!r.strays&&(!c.want.state||r.state===c.want.state)
@@ -150,6 +150,8 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
  }
  for(const c of list)await go(c)
  for(const c of cases(await boot('?chart=fast')).filter(c=>c.group==='半拍'))await go(c)
+ // 变奏谱额外覆盖四个三连点和两座单拍桥
+ for(const c of cases(await boot('')).filter(c=>c.group==='半拍'||c.group.startsWith('粉桥')))await go(c)
  // 5 小样最后一拍离结算只有 298 ms，卡顿可能让结算抢先
  const s=await boot('?sample=1'),z=s.at(-1),at=z.s+.15
  await go({group:'小样尾拍',label:'第 8 拍 +150 ms，延迟 150 ms',want:{grades:[.65]},events:PRESS(at,.001),wake:at+.15,focus:[s.length-1],from:z.s-.2,until:7})

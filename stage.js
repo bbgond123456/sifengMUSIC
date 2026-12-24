@@ -5,12 +5,12 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 // collision or camera shake and never changes the playable scene lighting.
 export async function goldStage(renderer,actor){
  const glb=await new GLTFLoader().parseAsync(Uint8Array.from(atob('EARDATA'),c=>c.charCodeAt(0)).buffer,'')
- const ear=glb.scene.children[0],pair=ear.clone()
+ const ear=glb.scene.children[0]
  const scene=new T.Scene(),cam=new T.OrthographicCamera(-360,360,640,-640,1,2000)
  cam.position.z=1000
  const key=new T.DirectionalLight(0xffecd1,3.1),rim=new T.DirectionalLight(0xffbd69,5.1)
  key.position.set(3,6,5);rim.position.set(-4,3,-3)
- scene.add(ear,pair,key,rim,new T.HemisphereLight(0xffedd2,0xce90a3,1.65))
+ scene.add(ear,key,rim,new T.HemisphereLight(0xffedd2,0xce90a3,1.65))
  // Broad metallic reflections without a second environment-map render pass.
  ear.material.onBeforeCompile=shader=>{
   shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
@@ -24,17 +24,10 @@ export async function goldStage(renderer,actor){
  function portrait(end,split,seconds,crouch){
   scene.add(actor)
   actor.rotation.set(0,split?-.06:.13+.09*Math.sin(seconds),0)
-  const scale=split?248:end?161:241
+  const scale=split?257:end?163:256
   actor.scale.setScalar(scale)
-  actor.position.set(split?-12:5,640-(end?742:850)-(split?.78*scale:crouch?.50*scale:0),0)
-  pair.visible=true
-  light.setRGB(.05,.013,0)
-  for(const [i,m] of [ear,pair].entries()){
-   const side=i?1:-1
-   m.position.set(side*292,640-(end?528:552),-50)
-   m.rotation.set(0,-Math.PI/2+.13*Math.sin(seconds),-.18)
-   m.scale.set(-side*78,78,78)
-  }
+  actor.position.set(split?-12:10,640-(end?695:843)-(split?.78*scale:crouch?.50*scale:0),0)
+  ear.visible=false
   renderer.render(scene,cam)
  }
  let tier=0
@@ -42,7 +35,7 @@ export async function goldStage(renderer,actor){
   tier=combo>=20?3:combo>=10?2:combo>=5?1:0
   if(!tier)return
   const t=Math.max(0,Math.min(1,age/.62)),pulse=Math.sin(Math.PI*t)*level
-  pair.visible=false
+  ear.visible=true
   ear.position.set(-271,411,0)
   ear.rotation.set(0,-Math.PI/2+pulse*(tier>1?1.6:.5),-.09)
   ear.scale.setScalar(66+tier*5+18*pulse)
