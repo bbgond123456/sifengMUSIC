@@ -479,7 +479,18 @@ onkeydown=e=>{
  if(['KeyF','ArrowLeft','KeyJ','ArrowRight','Space'].includes(k)){e.preventDefault();down(k,e)}
 }
 onkeyup=e=>release(e.code,e)
-main.onpointerdown=e=>{if((state==='play'||state==='resume')&&!e.target.closest('button')){e.preventDefault();main.setPointerCapture(e.pointerId);down('p'+e.pointerId,e)}}
+// Listen on the whole page. Tall phones leave bars above and below the 9:16
+// stage, and that is exactly where thumbs rest.
+document.onpointerdown=e=>{
+ if(state!=='play'&&state!=='resume'||e.target.closest?.('button,#panel'))return
+ e.preventDefault()
+ try{main.setPointerCapture(e.pointerId)}catch{}
+ down('p'+e.pointerId,e)
+}
+document.addEventListener('touchstart',e=>{
+ if((state==='play'||state==='resume')&&e.cancelable&&!e.target.closest?.('button,#panel'))e.preventDefault()
+},{passive:false})
+document.oncontextmenu=e=>e.preventDefault()
 onpointerup=onpointercancel=e=>release('p'+e.pointerId,e)
 document.onvisibilitychange=()=>{if(document.hidden&&(state==='play'||state==='resume'))pause()}
 const R=new T.WebGLRenderer({canvas:$('#gl'),alpha:true,antialias:true,powerPreference:'high-performance'})

@@ -152,6 +152,20 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.emulateMedia({reducedMotion:'reduce'})
  await p.evaluate(()=>{for(const b of [31.5,100,150,200,240])qa.seek(qa.toSec(b))})
  assert.equal((await read()).handFX,0)
+ // ---- Tall phone: the bars outside the 9:16 stage are playable too ----
+ const context=await br.newContext({viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true})
+ const phone=await context.newPage()
+ phone.on('pageerror',e=>errors.push(String(e)))
+ await launch.openGame(phone);await phone.waitForSelector('#go:enabled',{timeout:60000})
+ const box=await phone.locator('main').boundingBox()
+ assert.ok(box.y>60&&box.y+box.height<790&&Math.abs(box.width-390)<1)
+ await phone.tap('#go');await phone.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:30000})
+ for(const [i,y] of [[0,830],[1,14],[2,500]]){
+  await phone.evaluate(i=>qa.seek(qa.notes[i].s),i);await phone.touchscreen.tap(200,y)
+  assert.equal(await phone.evaluate(()=>qa.read().combo),i+1,'Tap at y='+y)
+ }
+ await phone.tap('#pause');assert.equal(await phone.evaluate(()=>qa.read().state),'pause')
+ await context.close()
  // ---- Sandboxed previews block blob: and network requests ----
  const boxed=await br.newPage({viewport:{width:405,height:720}})
  boxed.on('pageerror',e=>errors.push(String(e)))
