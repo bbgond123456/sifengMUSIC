@@ -290,6 +290,31 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches)
  await p.evaluate(()=>qa.seek(15.55))
  assert.equal((await read()).concert.active,false)
+ await p.emulateMedia({reducedMotion:'no-preference'})
+ await launch.openGame(p,'?stage=1')
+ await p.waitForSelector('#go:enabled',{timeout:90000})
+ await p.evaluate(()=>qa.seek(0))
+ assert.match(await p.textContent('h2'),/立体舞台/)
+ await retry()
+ const stage=await p.evaluate(()=>{
+  const cues=[]
+  for(const n of qa.notes){
+   qa.step(n.s);qa.down('a')
+   if(n.b===12){
+    for(const dt of [.01,.01,.33]){
+     qa.seek(n.s+dt);cues.push(qa.read().stage)
+    }
+   }
+   qa.step(n.end+.01);qa.release('a')
+  }
+  qa.seek(16);cues.push(qa.read().stage)
+  return cues
+ })
+ assert.equal(stage[0].ear,4946)
+ assert.deepEqual(stage[0],stage[1])
+ assert.ok(stage[0].drive>stage[2].drive)
+ assert.equal(stage[3].drive,0)
+ assert.equal((await read()).score,28180)
  assert.deepEqual(errors,[]);console.log('OK')
  await br.close()
 })().catch(e=>{console.error(e);process.exit(1)})

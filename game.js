@@ -1,3 +1,4 @@
+import {stageKit} from './stage.js'
 import {concertStage} from './concert.js'
 import {lastKick,toSec,toBeat,weight,chart} from './rhythm/score.js'
 import * as T from 'three'
@@ -10,7 +11,8 @@ mixer.clipAction(g.animations[0]).play()
 
 const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',TAU=Math.PI*2
 const params=new URLSearchParams(location.search)
-const concert=(params.get('concert')??document.documentElement.dataset.concert)==='1'
+const stage=(params.get('stage')??document.documentElement.dataset.stage)==='1'
+const concert=stage||(params.get('concert')??document.documentElement.dataset.concert)==='1'
 const sample=params.get('sample')==='1'
 const studio=(params.get('look')??document.documentElement.dataset.look)==='1'
 if(studio)main.classList.add('studio')
@@ -222,7 +224,7 @@ function ui(){
  if(end)results()
  else if(!playing){
   $('h1').textContent=menu?'司凤升天':'暂停'
-  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':concert?'黄金耳道　/　共鸣舞台':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
+  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':stage?'黄金耳道　/　立体舞台':concert?'黄金耳道　/　共鸣舞台':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
   $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?(fast?'白圈收至碟边时，':'跟着底鼓，')+'<b>点屏幕或按空格</b><br><span style="color:#ff92cc">粉色长桥</span>　按住直到桥尾　·　16 秒':
    points(score)+' 分　'+combo+' 连击<br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
  }
@@ -459,8 +461,11 @@ function ellipse(x,y,r,col,w=3,sy=.34){
 // Camera-relative coordinates on a continuous helical staircase.
 S.fog=new T.Fog(0x401621,10.4,19.6)
 const beams=$('#beams')
-const SKY=$('#sky');$('#outer').style.backgroundImage='url('+SKY.src+')'
-const showConcert=concert?await concertStage(S,SKY):null
+const kit=stage?await stageKit(R,S,cam):null
+const SKY=$('#sky')
+if(kit)SKY.src='PLATEDATA'
+$('#outer').style.backgroundImage='url('+SKY.src+')'
+const showConcert=concert?await concertStage(S,SKY,stage):null
 const arc=.84,rise=.63,rad=1.98
 function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
 const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,roughness:.22}),edge=basic(0xffce71),hot=basic(0xff5da7)
@@ -475,11 +480,17 @@ for(const pad of layout){
 }
 const pads=layout.map((n,i)=>{
  const p=group(board),h=n.len||n.tail
+ if(kit){
+  const disc=kit.record.clone()
+  disc.scale.setScalar(1.36);disc.position.y=-.046;p.add(disc)
+  if(h)mesh(p,new T.CircleGeometry(.21,32),hot,0,.006).rotation.x=-PI/2
+ }else{
  mesh(p,base,side,0,-.052)
  mesh(p,face,vinyl).rotation.x=-PI/2
+ }
  let band=tor(p,.68,.016,h?pinkRim:edge)
  tor(p,.659,.009,h?hot:gold,-.084)
- mesh(p,new T.CircleGeometry(.214,32),h?hot:gold,0,.005).rotation.x=-PI/2
+ if(!kit)mesh(p,new T.CircleGeometry(.214,32),h?hot:gold,0,.005).rotation.x=-PI/2
  mesh(p,new T.CircleGeometry(.041,16),hole,0,.01).rotation.x=-PI/2
  tor(p,.21,.005,rim,.012)
  const small=layout[i-1]?.b===n.b-.5||layout[i+1]?.b===n.b+.5
@@ -511,7 +522,7 @@ const path=(w,offset=0,h=0,profile=null)=>q=>{
  return [p.clone().addScaledVector(r,offset-w),p.addScaledVector(r,offset+w)]
 }
 const cable=strip(basic(0xb66a26),192),filament=strip(basic(0xffce60),192)
-const bridge=strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
+const bridge=kit?strip(basic(0xffffff,{map:kit.tile}),96,true):strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
 const rails=[strip(pinkRim),strip(pinkRim)],bars=[]
 // A pair of travelling highlights on the actual curved deck. The local
 // radius and angle stay attached to it through the camera turn and flex.
@@ -631,6 +642,11 @@ const cab=new T.CylinderGeometry(.93,.89,.36,48),cone=new T.ConeGeometry(.75,.29
 coneMat.side=T.DoubleSide
 for(let j=0;j<12;j++){
  const p=group(speakers),d=group(p);d.rotation.x=PI/2
+ if(kit){
+  kit.mount(p,kit.woofer,1.86)
+  drums3.push({p})
+  continue
+ }
  mesh(d,cab,black);tor(d,.91,.047,brass,.18);tor(d,.86,.012,edge,.215)
  tor(d,.78,.069,black,.18);tor(d,.69,.012,gold,.154)
  const membrane=group(d)
@@ -780,7 +796,7 @@ function environment(b,cycle,power,now,energy,charge){
   p.position.set(col*(3.28+.53*sin(phase)),((floor(i/2)*2.36+44-alt+col*.76)%14.16)-4.2,z)
   p.rotation.y=-col*(.54+.21*cos(phase));p.rotation.x=.03*sin(now)
   p.visible=p.position.y<8.4
-  membrane.position.y=studio?.05+.19*coneDrive.value:.05+.14*power+(.074+energy*.14)*(1-dark)*Math.exp(-9*(b-floor(b)))
+  if(membrane)membrane.position.y=studio?.05+.19*coneDrive.value:.05+.14*power+(.074+energy*.14)*(1-dark)*Math.exp(-9*(b-floor(b)))
  }
  dust.rotation.y=-.15*cycle+now*.035;dust.position.y=-2*sin(cycle*.26)
  for(let i=0;i<96;i++){
@@ -921,6 +937,7 @@ function frame(sec,ms){
  environment(menu?0:b,cycle,power,now,energy,charge)
  if(showConcert){
   const level=menu||reducedMotion.matches?0:flash
+  kit?.update(b,cycle,level,charge,lastBeat)
   showConcert.update(b,cycle,level,charge,act?.release?age:-1,lastBeat)
  }
  // Aim through the landing area. Keep impact zoom small, particularly
@@ -996,6 +1013,10 @@ function frame(sec,ms){
  }:null
  const front=max(0,left)
  pastBridge(left,min(0,right),path(.52,0,-.047,profile))
+ if(kit){
+  kit.tile.repeat.x=(right-front)*1.7
+  kit.tile.offset.x=(front-left)*1.7
+ }
  bridge(front,right,path(.52,0,-.047,profile))
  rails[0](front,right,path(.027,-.52,0,profile));rails[1](front,right,path(.027,.52,0,profile))
  flow.uniforms.phase.value=reducedMotion.matches?0:2*(b-floor(b))
@@ -1167,7 +1188,7 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=false
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,concert:showConcert?.read()}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,stage:kit?.read(),concert:showConcert?.read()}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
