@@ -1,4 +1,4 @@
-import {stageKit} from './stage.js'
+import {goldStage} from './stage.js'
 import {concertStage} from './concert.js'
 import {lastKick,toSec,toBeat,weight,chart} from './rhythm/score.js'
 import * as T from 'three'
@@ -11,10 +11,10 @@ mixer.clipAction(g.animations[0]).play()
 
 const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',TAU=Math.PI*2
 const params=new URLSearchParams(location.search)
-const stage=(params.get('stage')??document.documentElement.dataset.stage)==='1'
-const concert=stage||(params.get('concert')??document.documentElement.dataset.concert)==='1'
-const sample=params.get('sample')==='1'
-const studio=(params.get('look')??document.documentElement.dataset.look)==='1'
+const concert=(params.get('concert')??document.documentElement.dataset.concert)==='1'
+const review=(params.get('ui')??document.documentElement.dataset.ui)==='1'
+const sample=!review&&params.get('sample')==='1'
+const studio=!review&&(params.get('look')??document.documentElement.dataset.look)==='1'
 if(studio)main.classList.add('studio')
 const fast=!sample&&params.get('chart')==='fast'
 const lastBeat=sample?8:lastKick,limit=sample?6.75:16,bestKey=sample?'sfDropSample':fast?'sfDrop':'sfKick'
@@ -70,7 +70,9 @@ function results(){
  const perfect=count(1),good=count(.65),miss=count(0)
  const title=perfect===notes.length&&!strays?'全完美':best===notes.length&&!strays?'全连击':accuracy()>.9?'原地飞升':accuracy()>.65?'腾云驾雾':'再听一遍'
  $('h1').textContent=title
- $('h2').textContent=points(score)+' PTS'
+ $('h1').classList.toggle('long',title.length>3)
+ $('#subtitle').textContent={'全完美':'ALL PERFECT','全连击':'FULL COMBO','原地飞升':'ASCENSION','腾云驾雾':'IN THE CLOUDS','再听一遍':'ENCORE'}[title]
+ $('h2').textContent=points(score)
  $('#stats').innerHTML=[['准确率',(100*accuracy()).toFixed(1)+'%'],['最高连击',best],['空按',strays],
   ['Perfect',perfect],['Good',good],['Miss',miss]].map(([label,value])=>'<div><strong>'+value+'</strong>'+label+'</div>').join('')
  const hits=notes.filter(n=>n.grade)
@@ -213,6 +215,12 @@ function sendContact(e,sec){
 }
 const contactAt=sec=>bursts.findLast(e=>e.s<=sec)
 
+function detail(open){
+ $('#chart').hidden=!open
+ $('#detail').setAttribute('aria-expanded',String(open))
+ $('#detail').textContent=open?'收起时机图  ⌄':$('#trend').textContent+'  ·  击打时机  ⌃'
+}
+$('#detail').onclick=()=>detail($('#chart').hidden)
 function ui(){
  const menu=state==='menu',playing=state==='play'||state==='resume',end=state==='end'
  main.classList.toggle('menu',menu);main.classList.toggle('end',end)
@@ -221,10 +229,11 @@ function ui(){
  $('#best').textContent=(end&&newRecord?'新纪录　':'GOLDEN EAR   /   BEST ')+points(highScore)
  $('#go').disabled=false;$('#go').textContent=menu?'开打　▶':end?'再来一局　↻':'继续　▶'
  $('#info').hidden=end;$('#results').hidden=!end
- if(end)results()
+ $('#subtitle').hidden=!end
+ if(end){results();detail(false)}
  else if(!playing){
   $('h1').textContent=menu?'司凤升天':'暂停'
-  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':stage?'黄金耳道　/　立体舞台':concert?'黄金耳道　/　共鸣舞台':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
+  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':concert?'黄金耳道　/　共鸣舞台':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
   $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?(fast?'白圈收至碟边时，':'跟着底鼓，')+'<b>点屏幕或按空格</b><br><span style="color:#ff92cc">粉色长桥</span>　按住直到桥尾　·　16 秒':
    points(score)+' 分　'+combo+' 连击<br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
  }
@@ -267,6 +276,7 @@ async function start(){
  finally{lock=false}
 }
 function pause(){
+ if(review)return
  if(state==='pause'){
   state='resume';remaining=3;ui();countIn()
  }else if(state==='play'||state==='resume'){
@@ -348,7 +358,7 @@ function down(key,event){
   else $('#cue').textContent='保持按住'
   return
  }
- if(state!='play'||keys.has(key))return
+ if(review||state!='play'||keys.has(key))return
  const s=inputTime(event);advance(s);if(state!='play')return
  keys.add(key)
  if(holding)return
@@ -417,6 +427,7 @@ for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,77,x=>{vol=x/
  l.oninput=e=>{set(+e.target.value);l.firstElementChild.textContent=e.target.value+unit}
 }
 onkeydown=e=>{
+ if(review)return
  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey)return
  let k=e.code
  if(k=='KeyM')return $('#sound').click()
@@ -438,6 +449,7 @@ function add(p,o,x=0,y=0,z=0){o.position.set(x,y,z);p.add(o);return o}
 const group=(p,...a)=>add(p,new T.Group(),...a),mesh=(p,geo,mat,...a)=>add(p,new T.Mesh(geo,mat),...a)
 function tor(p,r,w,mat,y=0){let m=mesh(p,new T.TorusGeometry(r,w,6,64),mat,0,y);m.rotation.x=PI/2;return m}
 const board=group(S),actor=group(S);actor.add(g.scene)
+const award=await goldStage(R,actor)
 S.add(new T.HemisphereLight(0xffeedb,0xd6a1d9,1.5))
 add(S,new T.DirectionalLight(0xffe8d2,2.7),4,7,5)
 const backLight=add(S,new T.DirectionalLight(0xffb550,5),-4,3,-3)
@@ -461,11 +473,8 @@ function ellipse(x,y,r,col,w=3,sy=.34){
 // Camera-relative coordinates on a continuous helical staircase.
 S.fog=new T.Fog(0x401621,10.4,19.6)
 const beams=$('#beams')
-const kit=stage?await stageKit(R,S,cam):null
-const SKY=$('#sky')
-if(kit)SKY.src='PLATEDATA'
-$('#outer').style.backgroundImage='url('+SKY.src+')'
-const showConcert=concert?await concertStage(S,SKY,stage):null
+const SKY=$('#sky');$('#outer').style.backgroundImage='url('+SKY.src+')'
+const showConcert=concert?await concertStage(S,SKY):null
 const arc=.84,rise=.63,rad=1.98
 function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
 const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,roughness:.22}),edge=basic(0xffce71),hot=basic(0xff5da7)
@@ -480,17 +489,11 @@ for(const pad of layout){
 }
 const pads=layout.map((n,i)=>{
  const p=group(board),h=n.len||n.tail
- if(kit){
-  const disc=kit.record.clone()
-  disc.scale.setScalar(1.36);disc.position.y=-.046;p.add(disc)
-  if(h)mesh(p,new T.CircleGeometry(.21,32),hot,0,.006).rotation.x=-PI/2
- }else{
  mesh(p,base,side,0,-.052)
  mesh(p,face,vinyl).rotation.x=-PI/2
- }
  let band=tor(p,.68,.016,h?pinkRim:edge)
  tor(p,.659,.009,h?hot:gold,-.084)
- if(!kit)mesh(p,new T.CircleGeometry(.214,32),h?hot:gold,0,.005).rotation.x=-PI/2
+ mesh(p,new T.CircleGeometry(.214,32),h?hot:gold,0,.005).rotation.x=-PI/2
  mesh(p,new T.CircleGeometry(.041,16),hole,0,.01).rotation.x=-PI/2
  tor(p,.21,.005,rim,.012)
  const small=layout[i-1]?.b===n.b-.5||layout[i+1]?.b===n.b+.5
@@ -522,7 +525,7 @@ const path=(w,offset=0,h=0,profile=null)=>q=>{
  return [p.clone().addScaledVector(r,offset-w),p.addScaledVector(r,offset+w)]
 }
 const cable=strip(basic(0xb66a26),192),filament=strip(basic(0xffce60),192)
-const bridge=kit?strip(basic(0xffffff,{map:kit.tile}),96,true):strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
+const bridge=strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
 const rails=[strip(pinkRim),strip(pinkRim)],bars=[]
 // A pair of travelling highlights on the actual curved deck. The local
 // radius and angle stay attached to it through the camera turn and flex.
@@ -642,11 +645,6 @@ const cab=new T.CylinderGeometry(.93,.89,.36,48),cone=new T.ConeGeometry(.75,.29
 coneMat.side=T.DoubleSide
 for(let j=0;j<12;j++){
  const p=group(speakers),d=group(p);d.rotation.x=PI/2
- if(kit){
-  kit.mount(p,kit.woofer,1.86)
-  drums3.push({p})
-  continue
- }
  mesh(d,cab,black);tor(d,.91,.047,brass,.18);tor(d,.86,.012,edge,.215)
  tor(d,.78,.069,black,.18);tor(d,.69,.012,gold,.154)
  const membrane=group(d)
@@ -796,7 +794,7 @@ function environment(b,cycle,power,now,energy,charge){
   p.position.set(col*(3.28+.53*sin(phase)),((floor(i/2)*2.36+44-alt+col*.76)%14.16)-4.2,z)
   p.rotation.y=-col*(.54+.21*cos(phase));p.rotation.x=.03*sin(now)
   p.visible=p.position.y<8.4
-  if(membrane)membrane.position.y=studio?.05+.19*coneDrive.value:.05+.14*power+(.074+energy*.14)*(1-dark)*Math.exp(-9*(b-floor(b)))
+  membrane.position.y=studio?.05+.19*coneDrive.value:.05+.14*power+(.074+energy*.14)*(1-dark)*Math.exp(-9*(b-floor(b)))
  }
  dust.rotation.y=-.15*cycle+now*.035;dust.position.y=-2*sin(cycle*.26)
  for(let i=0;i<96;i++){
@@ -918,8 +916,23 @@ function padPos(b,cycle,sec){
  p.y+=spring(bursts.findLast(e=>e.beat===b),sec)
  return p
 }
-function frame(sec,ms){
+// A separate portrait camera keeps poses grounded on the flat record.
+function portrait(end,ms){
+ const t=reducedMotion.matches||end?0:ms*.001
+ const split=end&&best===notes.length&&!strays
+ mixer.setTime(split?16.58:end&&accuracy()<.65?17.55:15.12)
+ award.portrait(end,split,t,end&&accuracy()<.65)
+ ctx.clearRect(0,0,720,1280)
+ for(let i=0;i<94;i++){
+  const x=(i*137.5)%720,y=((i*279.47+t*9)%820)
+  ctx.fillStyle='rgba(255,220,135,'+(.32+.22*sin(i*23+t))+')'
+  ctx.fillRect(x,y,1+i%3,1+i%4)
+ }
+}
+function frame(sec,ms,previewAge){
  const menu=state==='menu',end=state==='end',now=menu?ms/1000:sec
+ if(menu||end){portrait(end,ms);return}
+ if(actor.parent!==S)S.add(actor)
  const b=menu?-1:toBeat(sec),dance=menu?-1:toBeat(danceTime(sec))
  const cycle=menu?-1+.06*sin(now*1.8):min(lastBeat,max(-1,dance))
  const act=contactAt(sec),age=act?sec-act.s:100,hold=!!holding
@@ -937,7 +950,6 @@ function frame(sec,ms){
  environment(menu?0:b,cycle,power,now,energy,charge)
  if(showConcert){
   const level=menu||reducedMotion.matches?0:flash
-  kit?.update(b,cycle,level,charge,lastBeat)
   showConcert.update(b,cycle,level,charge,act?.release?age:-1,lastBeat)
  }
  // Aim through the landing area. Keep impact zoom small, particularly
@@ -1013,10 +1025,6 @@ function frame(sec,ms){
  }:null
  const front=max(0,left)
  pastBridge(left,min(0,right),path(.52,0,-.047,profile))
- if(kit){
-  kit.tile.repeat.x=(right-front)*1.7
-  kit.tile.offset.x=(front-left)*1.7
- }
  bridge(front,right,path(.52,0,-.047,profile))
  rails[0](front,right,path(.027,-.52,0,profile));rails[1](front,right,path(.027,.52,0,profile))
  flow.uniforms.phase.value=reducedMotion.matches?0:2*(b-floor(b))
@@ -1046,7 +1054,6 @@ function frame(sec,ms){
  lightContact(act,sec)
  R.render(S,cam)
  ctx.clearRect(0,0,720,1280)
- if(menu||end)return
  if(!studio&&power>.001){
   let g=ctx.createRadialGradient(360,715,250,360,715,772);g.addColorStop(0,'#ffdf4200');g.addColorStop(1,'#ffba30');ctx.globalAlpha=power*.32;ctx.fillStyle=g;ctx.fillRect(0,0,720,1280);ctx.globalAlpha=1
  }
@@ -1139,6 +1146,12 @@ function frame(sec,ms){
   }
  }else text('黄金耳道',34,152,27,white,'left')
  text(String(score).padStart(6,'0'),686,155,40+hit*4,white,'right')
+ if(!studio){
+  const milestone=combo>=20?20:combo>=10?10:5
+  const n=notes[cursor-1-(combo-milestone)]
+  const age=combo>=milestone&&n?sec-max(n.at,n.end):1
+  award.medal(ctx,age<0?milestone-1:combo,previewAge??age,reducedMotion.matches?0:flash)
+ }
  if(combo&&!studio){
   if(energy)drawGlow(89,350,100,lime,energy*(.25+hit*.3))
   text(combo,89,355,76+hit*13,lime);text('COMBO',89,387,22)
@@ -1162,7 +1175,57 @@ function frame(sec,ms){
  }
  if(next?.len&&!hold&&next.b-b<1.67&&next.b>b)text('粉桥　按住到末端',388,1234,31,'#ffc0dd')
 }
-ui()
+// UI samples use the real renderer and results layout without starting the
+// audio clock, dispatching input, or writing a score to local storage.
+let sampleFrame
+function reviewPage(view,level=10){
+ cancelAnimationFrame(sampleFrame)
+ $('#levels').hidden=view!=='play'
+ for(const button of document.querySelectorAll('#levels button'))button.setAttribute('aria-pressed',String(parseInt(button.textContent)===level))
+ state=view
+ notes=scoreNotes()
+ const end=view==='end',count=end?notes.length:level
+ cursor=best=combo=earned=streak=count
+ score=0
+ for(let i=0;i<count;i++){
+  const n=notes[i]
+  Object.assign(n,{grade:1,done:true,err:0,at:n.end,streak:i+1})
+  score+=Math.round((n.len?1500:1000)*(1+(i+1)*.01))
+ }
+ const t=notes[count-1].end+.21
+ stamp=t-.21;msg='PERFECT'
+ newRecord=end
+ highScore=score
+ ui()
+ $('#best').textContent=end?'示例成绩　'+points(score):'界面预览'
+ $('#go').onclick=()=>location.search='?ui=0'
+ $('#again').onclick=()=>reviewPage('menu')
+ $('#pause').onclick=()=>reviewPage('pause')
+ $('#settings').hidden=true
+ $('#sound').hidden=true
+ if(view==='pause')$('#again').textContent='回首页'
+ for(const tab of document.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(tab.dataset.view===view))
+ frame(t,0)
+ if(view==='play'&&!reducedMotion.matches){
+  // Show a complete reward with the gameplay paused on the same frame.
+  let start
+  function reward(now){
+   start??=now
+   const dt=Math.min(.62,(now-start)/1000)
+   frame(t,0,dt)
+   if(dt<.62)sampleFrame=requestAnimationFrame(reward)
+  }
+  sampleFrame=requestAnimationFrame(reward)
+ }
+}
+if(review){
+ for(const button of document.querySelectorAll('#levels button'))button.onclick=()=>reviewPage('play',parseInt(button.textContent))
+ document.body.classList.add('review')
+ $('#switch').hidden=false
+ $('#switch a').href='?ui=0'
+ for(const tab of document.querySelectorAll('[data-view]'))tab.onclick=()=>reviewPage(tab.dataset.view)
+ reviewPage('end')
+}else ui()
 // Shed some 3D pixels after sustained slow frames. Keep the 2D timing
 // overlay at native resolution and never reallocate during a scored jump.
 let lastFrame=0,slowFrames=0,renderWidth=720
@@ -1187,12 +1250,12 @@ function tick(ms){
  if(!manual&&(state==='play'||state==='menu'||refresh)){frame(s,ms);refresh=false}
  requestAnimationFrame(tick)
 }
-let manual=false
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,stage:kit?.read(),concert:showConcert?.read()}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+let manual=review
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),concert:showConcert?.read()}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
-requestAnimationFrame(tick)
+if(!review)requestAnimationFrame(tick)
 }
 run().catch(e=>{console.error(e);$('#go').textContent='请使用支持 WebGL 的浏览器'})
 

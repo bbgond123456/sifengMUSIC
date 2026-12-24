@@ -33,6 +33,9 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
    }
   }
   await run(t);await shot('test'+j)
+  if([10,11,12,19].includes(j)){
+   assert.equal((await read()).tier,({10:0,11:1,12:2,19:3})[j])
+  }
   if(j===3){
    // Only the pose stops on Perfect. It must catch up within a half-beat.
    const phases=await p.evaluate(()=>[0,.034,.12,.15].map(dt=>qa.dance(qa.notes[0].s+dt)))
@@ -290,31 +293,24 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches)
  await p.evaluate(()=>qa.seek(15.55))
  assert.equal((await read()).concert.active,false)
- await p.emulateMedia({reducedMotion:'no-preference'})
- await launch.openGame(p,'?stage=1')
- await p.waitForSelector('#go:enabled',{timeout:90000})
- await p.evaluate(()=>qa.seek(0))
- assert.match(await p.textContent('h2'),/立体舞台/)
- await retry()
- const stage=await p.evaluate(()=>{
-  const cues=[]
-  for(const n of qa.notes){
-   qa.step(n.s);qa.down('a')
-   if(n.b===12){
-    for(const dt of [.01,.01,.33]){
-     qa.seek(n.s+dt);cues.push(qa.read().stage)
-    }
-   }
-   qa.step(n.end+.01);qa.release('a')
-  }
-  qa.seek(16);cues.push(qa.read().stage)
-  return cues
- })
- assert.equal(stage[0].ear,4946)
- assert.deepEqual(stage[0],stage[1])
- assert.ok(stage[0].drive>stage[2].drive)
- assert.equal(stage[3].drive,0)
- assert.equal((await read()).score,28180)
+ // The styling preview never starts audio or writes a result.
+ const saved=await p.evaluate(()=>localStorage.sfKick)
+ await launch.openGame(p,'?ui=1')
+ await p.waitForSelector('#switch button',{timeout:60000})
+ assert.equal(await p.textContent('h2'),'028180')
+ await p.click('#detail')
+ assert.ok(await p.isVisible('#chart'))
+ await p.click('[data-view=play]')
+ for(const [index,tier] of [[0,1],[1,2],[2,3]]){
+  await p.locator('#levels button').nth(index).click()
+  assert.equal((await read()).tier,tier)
+ }
+ await p.click('[data-view=pause]')
+ assert.equal(await p.textContent('h1'),'暂停')
+ await p.click('[data-view=menu]')
+ assert.equal(await p.textContent('h1'),'司凤升天')
+ assert.equal(await p.evaluate(()=>localStorage.sfKick),saved)
+ assert.equal((await read()).audio,undefined)
  assert.deepEqual(errors,[]);console.log('OK')
  await br.close()
 })().catch(e=>{console.error(e);process.exit(1)})

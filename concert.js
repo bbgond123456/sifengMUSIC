@@ -3,7 +3,7 @@ import {weight} from './rhythm/score.js'
 
 // Sample the plate in screen space before rendering the actual staircase.
 // All coordinates below are relative to stage0.webp, measured from top left.
-export async function concertStage(scene,image,physical=false){
+export async function concertStage(scene,image){
  await image.decode()
  const plate=new T.Texture(image)
  plate.needsUpdate=true
@@ -60,7 +60,7 @@ export async function concertStage(scene,image,physical=false){
     if(rush>.001){
      src=(src*2.+sampleStage(p-streak*.026)+sampleStage(p-streak*.055)+sampleStage(p-streak*.09))*.2;
     }
-    float ear=${physical?"0.":"1."}*(1.-smoothstep(.84,1.08,length((p-vec2(.529,.133))/vec2(.15,.109))));
+    float ear=1.-smoothstep(.84,1.08,length((p-vec2(.529,.133))/vec2(.15,.109)));
     float tower=1.-smoothstep(.094,.165,abs(p.x-.5));
     float metal=smoothstep(.17,.60,src.g)*smoothstep(.52,.92,src.r);
     float breath=.5+.5*cos(beat*1.570796);
