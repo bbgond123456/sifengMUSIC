@@ -3,7 +3,7 @@ check/*
 !check/browser.cjs
 !check/live.cjs
 !check/input-order.cjs
-!check/beat-audio.cjs
+!check/input-state.cjs
 !check/movie.cjs
 !check/rig.mjs
 *.blend1

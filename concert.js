@@ -8,7 +8,7 @@ export async function concertStage(scene,image){
  const plate=new T.Texture(image)
  plate.needsUpdate=true
  const uniforms={
-  act:{value:0},plate:{value:plate},beat:{value:0},drive:{value:0},gain:{value:0},
+  look:{value:new T.Vector4()},dim:{value:1},plate:{value:plate},beat:{value:0},drive:{value:0},gain:{value:0},
   rush:{value:0},charge:{value:0},zoom:{value:1},offset:{value:new T.Vector2()}
  }
  const mat=new T.ShaderMaterial({
@@ -23,7 +23,8 @@ export async function concertStage(scene,image){
    varying vec2 screenUV;
    uniform sampler2D plate;
    uniform vec2 offset;
-   uniform float act,beat,drive,gain,rush,charge,zoom;
+   uniform vec4 look; // night, neon, sunrise, daylight
+   uniform float dim,beat,drive,gain,rush,charge,zoom;
    const vec2 aspect=vec2(.5625,1.);
    float bell(float x){return exp(-x*x);}
    vec3 sampleStage(vec2 p){return texture2D(plate,vec2(p.x,1.-p.y)).rgb;}
@@ -74,12 +75,11 @@ export async function concertStage(scene,image){
      float rays=pow(.5+.5*cos(71.*angle+4.*sin(13.*angle)),12.);
      c+=vec3(1.,.57,.18)*rush*smoothstep(.11,.42,r)*(.11+.36*rays);
     }
-    // Three treatments of the same 2D plate. Re-light the cabinets
+    // Four treatments of the same 2D plate. Re-light the cabinets
     // from luminance while retaining the gold of the ear at the top.
-    if(act>0.){
-     float night=clamp(1.-abs(act-1.),0.,1.);
-     float disco=clamp(1.-abs(act-2.),0.,1.);
-     float dawn=clamp(act-2.,0.,1.);
+    float act=look.x+look.y+look.z+look.w;
+    if(act>.001){
+     float night=look.x,disco=look.y,dawn=look.z,day=look.w;
      float l=dot(src,vec3(.4,.48,.12));
      float edges=smoothstep(.15,.48,abs(uv.x-.5));
      vec2 v=(uv-vec2(.5,.33))*aspect;
@@ -105,16 +105,29 @@ export async function concertStage(scene,image){
      sunrise+=vec3(1.,.48,.085)*disk*(1.-tower*.94)*(.24+gain*.51);
      float speed=pow(.5+.5*cos(63.*angle+6.*sin(7.*angle)),12.);
      sunrise+=vec3(1.,.68,.27)*edges*gain*(.38+speed*(.55+drive));
-     vec3 relit=cool*night+club*disco+sunrise*dawn;
+     // Daylight pours in at the end of the climb: open sky, long rays, and
+     // the tower standing in it as warm gold.
+     vec3 open=mix(vec3(.05,.42,.86),vec3(1.,.70,.33),smoothstep(.04,.62,uv.y));
+     float cloud=.5+.5*sin(uv.x*9.+3.*sin(uv.y*7.+beat*.05)+beat*.09);
+     open+=vec3(.20,.17,.10)*cloud*cloud*smoothstep(.62,.2,uv.y);
+     float ray2=pow(.5+.5*cos(17.*angle+beat*.2),6.);
+     open+=vec3(1.,.83,.5)*gain*(.13+.16*drive)*ray2*smoothstep(.05,.3,radius);
+     vec3 light=mix(open*(.84+.62*l),src*vec3(1.02,.88,.62)+vec3(.09,.04,0.),clamp(tower*.86+metal*.2,0.,1.));
+     light+=vec3(1.,.80,.42)*disk*(1.-tower)*(.42+.14*drive);
+     light+=vec3(1.,.72,.30)*edges*gain*.42*speed;
+     vec3 relit=cool*night+club*disco+sunrise*dawn+light*day;
      float mixIn=min(1.,act);
      c=mix(c,relit/max(.001,mixIn),mixIn*(1.-ear*.86));
-     c+=gain*(spot(p,-1.,vec3(.37,.73,1.))+spot(p,1.,vec3(1.,.48,.71)))*.57;
+     c+=gain*(1.-day)*(spot(p,-1.,vec3(.37,.73,1.))+spot(p,1.,vec3(1.,.48,.71)))*.57;
      c+=vec3(1.,.82,.49)*(wave*.4+rush*.18);
     }
     // Preserve contrast behind the score and the playable foreground.
     c*=.64+.36*smoothstep(0.,.17,uv.y);
-    c*=1.-.33*smoothstep(.42,.98,uv.y);
+    c*=1.-.33*smoothstep(.42,.98,uv.y)*(1.-.45*look.w);
     c*=1.-.24*bell(length((uv-vec2(.38,.54))*vec2(3.,4.)));
+    // House lights. In a blackout one narrow pool stays on the dancer.
+    vec2 pool=(uv-vec2(.40,.50))*vec2(2.7,1.25);
+    c=c*dim+vec3(.95,.72,.42)*(1.-dim)*.10*bell(length(pool)*1.25);
     gl_FragColor=vec4(c,1.);
    }`
  })
@@ -123,20 +136,20 @@ export async function concertStage(scene,image){
  quad.renderOrder=-1000
  quad.visible=false
  scene.add(quad)
- function update(b,cycle,level,hold,releaseAge,last,act=0,still=false){
-  quad.visible=b>=0&&(level>0||act>0)
-  if(!quad.visible)return
+ function update(b,cycle,level,hold,releaseAge,view,still=false){
+  quad.visible=true
   const beat=Math.floor(b),t=b-beat
-  uniforms.act.value=act
+  uniforms.look.value.set(...view.w)
+  uniforms.dim.value=view.dim
   uniforms.beat.value=still?0:b
   uniforms.gain.value=level
   uniforms.charge.value=hold*level
-  uniforms.drive.value=beat>last?0:level*weight(beat)*(1-t)**2
+  uniforms.drive.value=beat<0?0:level*weight(beat)*(1-t)**2*view.dim
   uniforms.rush.value=releaseAge>=0&&releaseAge<.32
    ?level*Math.sin(Math.PI*releaseAge/.32)**2:0
   if(still)cycle=0
   uniforms.offset.value.set(.022*Math.sin(cycle*.28),-.012+.012*Math.cos(cycle*.44))
   uniforms.zoom.value=1.09+.084*Math.sin(.16*cycle)**2+.025*uniforms.drive.value
  }
- return {update,read:()=>({active:quad.visible,rush:quad.visible?uniforms.rush.value:0,drive:quad.visible?uniforms.drive.value:0})}
+ return {update,read:()=>({look:uniforms.look.value.toArray(),dim:uniforms.dim.value,rush:uniforms.rush.value,drive:uniforms.drive.value})}
 }

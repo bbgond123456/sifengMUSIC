@@ -1,7 +1,7 @@
 import {goldLight} from './gold-light.js'
 import {goldStage} from './stage.js'
 import {concertStage} from './concert.js'
-import {lastKick,toSec,toBeat,weight,chart} from './rhythm/score.js'
+import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 const $=s=>document.querySelector(s)
@@ -11,23 +11,30 @@ const mixer=new T.AnimationMixer(g.scene)
 mixer.clipAction(g.animations[0]).play()
 
 const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',TAU=Math.PI*2
-const params=new URLSearchParams(location.search)
-const concert=(params.get('concert')??document.documentElement.dataset.concert)==='1'
-const review=(params.get('ui')??document.documentElement.dataset.ui)==='1'
-const sample=!review&&params.get('sample')==='1'
-const studio=!review&&(params.get('look')??document.documentElement.dataset.look)==='1'
-if(studio)main.classList.add('studio')
-const fast=!sample&&params.get('chart')==='fast'
-const remix=!sample&&!fast&&!studio&&!concert&&params.get('chart')!=='classic'
-const stages=!studio&&!concert&&!sample
-const gates=[5,10,20],acts=['黄金耳道','午夜蓝调','霓虹回旋','日出狂欢']
-const lastBeat=sample?8:lastKick,limit=sample?6.75:16,bestKey=sample?'sfDropSample':fast?'sfDrop':remix?'sfRemix':'sfKick'
-const scoreNotes=()=>chart(lastBeat,fast,remix)
+// One arrangement, two densities, and every section on its own for practice.
+const tiers=[10,50,100]
+let easy=false,practice=-1
+try{easy=localStorage.sfLevel==='easy'}catch{}
+const bestKey=()=>easy?'sfFullEasy':'sfFull'
+// Range of the current run in beats, and its clock limits in song seconds.
+let firstBeat=0,lastBeat=lastBeatIndex,startAt=0,limit=songEnd
+function setRange(){
+ const from=sections[practice]?.b??0,to=sections[practice+1]?.b
+ const whole=practice<0
+ firstBeat=whole?0:from
+ startAt=whole?0:max(0,toSec(from)-2.713)
+ const list=chart({easy,from:firstBeat,to:whole?Infinity:to})
+ const tail=list.at(-1)
+ firstBeat=list[0].b
+ lastBeat=tail.b+tail.len
+ limit=whole||to===undefined?songEnd:toSec(lastBeat)+.75
+ return list
+}
 let state='menu',muted=false,ac,bus,track,drums,guide,buffer,source,origin,notes=[]
 let score=0,earned=0,best=0,combo=0,holding=null,keys=new Set(),fxAt=-100,pressAt=-100,stamp=-100,strays=0,lock=false,bursts=[],msg='',sub='',cursor=0
-let offset=0,flash=.56,vol=.77,guideLevel=.72,frozen=0,refresh=true,samples={},sustain=null
+let offset=0,flash=.56,vol=.77,guideLevel=.3,frozen=0,refresh=true,samples={},sustain=null
 
-let actStart=[],sceneMix=0,streak=0,missAt=-100
+let streak=0,missAt=-100
 let resumeTimer,remaining=0,newRecord=false,roundOffset=0
 let clockOverride=null
 // currentTime is the head of the render queue. Judge against the sound
@@ -49,9 +56,10 @@ function syncOutput(){
 const time=()=>clockOverride??(ac.currentTime-origin-outputDelay-roundOffset/1000)
 const color=n=>n.len?pink:lime
 let highScore=0
+function loadBest(){try{highScore=Number(localStorage[bestKey()])||0}catch{highScore=0}}
+loadBest()
 try{
- highScore=Number(localStorage[bestKey])||0
- const level=localStorage.getItem('sfGuide')
+ const level=localStorage.getItem('sfCue')
  if(level!==null&&+level>=0&&+level<=1)guideLevel=+level
  const saved=Number(localStorage.sfOffset)
  if(Math.abs(saved)<=200&&saved%5===0)offset=saved
@@ -72,10 +80,10 @@ const canRelease=(n,s)=>s>=n.end-releaseWindow-epsilon
 const timing=err=>Math.abs(err)<.022?'正中':(err<0?'早 ':'晚 ')+Math.round(Math.abs(err)*1000)+' ms'
 function results(){
  const perfect=count(1),good=count(.65),miss=count(0)
- const title=perfect===notes.length&&!strays?'全完美':best===notes.length&&!strays?'全连击':accuracy()>.9?'原地飞升':accuracy()>.65?'腾云驾雾':'再听一遍'
+ const title=practice>=0?(perfect===notes.length&&!strays?'全完美':best===notes.length&&!strays?'全连击':'练习完成'):perfect===notes.length&&!strays?'全完美':best===notes.length&&!strays?'全连击':accuracy()>.9?'原地飞升':accuracy()>.65?'腾云驾雾':'再听一遍'
  $('h1').textContent=title
  $('h1').classList.toggle('long',title.length>3)
- $('#subtitle').textContent={'全完美':'ALL PERFECT','全连击':'FULL COMBO','原地飞升':'ASCENSION','腾云驾雾':'IN THE CLOUDS','再听一遍':'ENCORE'}[title]
+ $('#subtitle').textContent={'全完美':'ALL PERFECT','全连击':'FULL COMBO','原地飞升':'ASCENSION','腾云驾雾':'IN THE CLOUDS','再听一遍':'ENCORE','练习完成':sections[practice]?.name}[title]
  $('h2').textContent=points(score)
  $('#stats').innerHTML=[['准确率',(100*accuracy()).toFixed(1)+'%'],['最高连击',best],['空按',strays],
   ['Perfect',perfect],['Good',good],['Miss',miss]].map(([label,value])=>'<div><strong>'+value+'</strong>'+label+'</div>').join('')
@@ -84,6 +92,13 @@ function results(){
  $('#trend').textContent=!hits.length?'还没有命中':Math.abs(mean)<.0005?'平均偏差 0 ms':'平均'+(mean<0?'早 ':'晚 ')+Math.round(Math.abs(mean)*1000)+' ms'
  const plot=$('#plot')
  plot.replaceChildren()
+ plot.classList.toggle('long',notes.length>60)
+ $('#acts').innerHTML=sections.map((part,i)=>{
+  const own=notes.filter(n=>sectionAt(n.b)===i)
+  if(!own.length)return ''
+  const rate=Math.round(100*own.reduce((sum,n)=>sum+(n.grade||0),0)/own.length)
+  return '<div><i style="height:'+max(4,rate)+'%"'+(rate===100?' class="full"':'')+'></i><span>'+part.name+'</span></div>'
+ }).join('')
  for(const n of notes){
   const dot=document.createElement('i')
   dot.className=!n.grade?'miss':n.grade===1?'perfect':'good'
@@ -118,30 +133,30 @@ function soundBank(){
   samples[n]=a
  }
  const env=(t,k)=>Math.exp(-k*t),sine=(f,t)=>Math.sin(TAU*f*t)
- // Impact layers: sub body, short snare attack and a glass rim audible on phone speakers.
- // A short pitched wood attack remains audible on small phone speakers.
- make('pulse',.085,t=>(.82*sine(1190,t)+.43*sine(1785,t))*env(t,90)+.52*sine(320,t)*env(t,53))
- make('body',.13,t=>(.72*sine(96,t)+.42*sine(192,t))*env(t,32)*Math.min(1,t*600))
- make('hat',.09,(t,h)=>h*.7*env(t,63)+.55*sine(1620,t)*env(t,93))
- make('ding',.33,(t,h)=>.4*(sine(1760,t)+.38*sine(2640,t))*env(t,12)+.3*h*env(t,35))
+ // The recording already carries the kick. A hit answers it with wood and
+ // gold, tuned to F sharp and C sharp, with nothing below about 180 Hz.
+ const bell=(f,t,k)=>(sine(f,t)+.4*sine(2.01*f,t)*env(t,k*.7)+.2*sine(3.03*f,t)*env(t,k*1.6))*env(t,k)*Math.min(1,t*900)
+ const slide=(f0,f1,k,t)=>Math.sin(TAU*(f1*t+(f0-f1)*(1-env(t,k))/k))
+ make('tap',.16,(t,h)=>.75*slide(430,250,70,t)*env(t,36)+.62*h*env(t,120)+.2*bell(1480,t,30))
+ make('accent',.3,(t,h)=>.95*slide(520,190,42,t)*env(t,20)+.75*h*(env(t,85)+(t>.013?.5*env(t-.013,60):0))+.24*bell(740,t,11)+.1*bell(2217,t,17))
+ make('half',.1,(t,h)=>.7*slide(700,420,95,t)*env(t,58)+.6*h*env(t,150)+.26*bell(2217,t,58))
+ make('tail',.5,(t,h)=>.5*slide(420,220,40,t)*env(t,24)+.4*h*env(t,90)+.34*bell(1109,t,26)+(t>.07?.42*bell(740,t-.07,9)+.2*bell(1480,t-.07,11):0))
+ make('cue',.07,(t,h)=>.5*sine(1480,t)*env(t,95)+.16*h*env(t,120))
+ make('ding',.4,(t,h)=>.36*bell(1480,t,9)+.3*bell(2217,t,12)+.12*h*env(t,50))
  make('miss',.15,(t,h)=>.47*Math.sin(440*t+14*(1-env(t,35)))*env(t,22)+.2*h*env(t,36))
- // A short upper-register snap on the two ends, with no second bass hit.
- make('snap',.11,(t,h)=>.44*h*env(t,70)+(.65*sine(780,t)+.3*sine(2340,t))*env(t,39))
  make('tick',.09,(t,h)=>.5*sine(920,t)*env(t,56)+.2*h*env(t,80))
 }
 function play(name,level=1,pitch=1,when=ac.currentTime,out=drums){
  const o=ac.createBufferSource(),v=ac.createGain()
  o.buffer=samples[name];o.playbackRate.value=pitch;v.gain.value=level;o.connect(v).connect(out);o.start(when)
 }
-// Schedule on the source timeline, including the middle and tail of each
-// bridge. Neither a delayed frame nor a missed note can move these pulses.
+// A quiet cue on every target, scheduled on the music clock. Neither a
+// delayed frame nor a missed note can move it.
 function scheduleGuide(){
- for(let b=0;b<=lastBeat;b++){
-  const w=weight(b),at=origin+toSec(b)
-  play('pulse',.56*w,b%4===0?1.18:1,at,guide)
-  if(w>.78)play('body',.34*w,1,at,guide)
+ for(const n of notes){
+  play('cue',.5*weight(n.b),n.b%4===0?1.19:1,origin+n.s,guide)
+  if(n.len)play('cue',.4,.75,origin+n.end,guide)
  }
- for(const n of notes)if(n.b%1)play('hat',.31,1,origin+n.s,guide)
 }
 function stopRise(){
  if(!sustain)return
@@ -194,9 +209,9 @@ function punch(n,input,release=false){
  // replay its bass transient late, particularly after a stalled frame.
  const now=ac.currentTime,at=Math.max(now,origin+due)
  if(now-origin-due<.145){
-  if(n.len&&perfect)play('snap',release?.42:.29,release?1.32:.92,at)
-  const bright=release||[5,10,20].includes(combo)&&!n.len
-  play('ding',bright?.45:perfect?.29:.18,bright?1.32:perfect?1:.78,at)
+  const name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
+  play(name,({tail:.52,half:.36,accent:.56,tap:.44})[name]*(perfect?1:.72),1,at)
+  if(!release&&tiers.includes(combo))play('ding',.5,1,at)
  }
  sendContact(event,input)
 }
@@ -227,32 +242,44 @@ function detail(open){
 $('#detail').onclick=()=>detail($('#chart').hidden)
 function ui(){
  const menu=state==='menu',playing=state==='play'||state==='resume',end=state==='end'
- main.className=state+(studio?' studio':'')
+ main.className=state
  $('section').hidden=playing;$('#pause').hidden=!playing;$('#resume').hidden=state!=='resume'
  $('#again').hidden=menu;$('#settings').hidden=playing;$('#panel').hidden=true
- $('#best').textContent=(end&&newRecord?'新纪录　':'BEST   ')+points(highScore)
+ $('#best').textContent=practice>=0?'分段练习　不计纪录':(end&&newRecord?'新纪录　':'BEST   ')+points(highScore)
  $('#go').disabled=false;$('#go').textContent=menu?'开始演出':end?'再来一局':'继续'
  $('#info').hidden=end;$('#results').hidden=!end
  $('#subtitle').hidden=!end
  if(end){results();detail(false)}
  else if(!playing){
   $('h1').innerHTML=menu?'司凤<em>升天</em>':'暂停'
-  const variation=sample?'手感小样':concert?'共鸣舞台':studio?'舞台小样':fast?'加速半拍':'128 BPM　16s'
-  $('h2').textContent=menu?'黄金耳道　/　'+variation:'PAUSED'
-  const options=stages&&!fast?'<div id="mode">'+[['classic','经典 · 24 拍'],['remix','变奏 · 26 拍']].map(([id,label])=>
-   '<a href="?chart='+id+(review?'&ui=1&view=menu':'&ui=0')+'"'+(remix===(id==='remix')?' aria-current="page"':'')+'>'+label+'</a>').join('')+'</div>':''
-  $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?
-   '<div id="guide"><span><i></i>点按</span>'+(remix?'<span><i class="triple"></i>连点三下</span>':'')+'<span><i class="long"></i>按住到尾</span></div>'+options:
+  $('h2').textContent=menu?(practice<0?'黄金耳道　/　全曲 1:56':'分段练习　/　'+sections[practice].name):'PAUSED'
+  $('#info').innerHTML=menu?
+   '<div id="guide"><span><i></i>点按</span>'+(easy?'':'<span><i class="triple"></i>连点</span>')+'<span><i class="long"></i>按住到尾</span></div>'+
+   '<div id="mode"><button data-level="easy" aria-pressed="'+easy+'">轻松</button><button data-level="full" aria-pressed="'+!easy+'">标准</button>'+
+   '<button data-practice aria-haspopup="true">'+(practice<0?'全曲':sections[practice].name)+' ▾</button></div>':
    '<b>'+points(score)+' 分　'+combo+' 连击</b><br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
  }
  $('#again').textContent=end?'回首页':'重新开始'
+ $('#parts').hidden=true
  refresh=true
 }
+$('#parts').innerHTML='<b>从哪一段开始</b>'+['全曲',...sections.map(p=>p.name)].map((name,i)=>'<button data-part="'+(i-1)+'">'+name+'</button>').join('')
+$('section').addEventListener('click',e=>{
+ const b=e.target.closest('[data-level],[data-practice],[data-part]')
+ if(!b||state!=='menu')return
+ if('practice' in b.dataset){$('#parts').hidden=!$('#parts').hidden;return}
+ if(b.dataset.part!==undefined)practice=+b.dataset.part
+ else{
+  easy=b.dataset.level==='easy';loadBest()
+  try{localStorage.sfLevel=easy?'easy':'full'}catch{}
+ }
+ ui()
+})
 const count=q=>notes.filter(n=>n.grade===q).length
 const accuracy=()=>earned/Math.max(1,notes.length+strays)
 async function start(){
  if(lock)return
- lock=true;$('#go').disabled=true;$('#go').textContent='正在载入音乐…'
+ lock=true;$('#parts').hidden=true;$('#go').disabled=true;$('#go').textContent='正在载入音乐…'
  try{
  if(!ac){
  ac=new AudioContext({latencyHint:'interactive',sampleRate:44100})
@@ -267,24 +294,26 @@ async function start(){
  source?.stop();stopRise();await ac.resume()
  buffer??=await ac.decodeAudioData(Uint8Array.from(atob('SONGDATA'),c=>c.charCodeAt(0)).buffer)
 
- notes=scoreNotes();actStart=[];sceneMix=0;bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=-100;keys.clear()
+ notes=setRange();setStage();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=-100;keys.clear()
  bus.gain.value=muted?0:.91;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.81;drums.gain.value=vol
- roundOffset=offset;if(manual)clockOverride=0
+ roundOffset=offset;if(manual)clockOverride=startAt
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
- origin=ac.currentTime+.08
+ const begin=ac.currentTime+.08
+ origin=begin-startAt
+ // Some decoders keep the MP3 encoder delay. The trimmed length is known.
+ const delay=buffer.duration>songEnd+.012?1105/44100:0
  source=ac.createBufferSource();source.buffer=buffer
  let fade=ac.createGain();source.connect(fade).connect(track)
- fade.gain.value=0;fade.gain.linearRampToValueAtTime(1,origin+.08)
+ fade.gain.value=0;fade.gain.linearRampToValueAtTime(1,begin+(startAt?.6:.08))
  fade.gain.setValueAtTime(1,origin+limit-.28);fade.gain.linearRampToValueAtTime(0,origin+limit)
- source.start(origin);source.stop(origin+limit)
- for(let i=3;i>0;i--)play('tick',.76,i==1?1.38:1,origin+toSec(-i))
+ source.start(begin,delay+startAt);source.stop(origin+limit)
+ for(let i=3;i>0;i--)play('tick',.76,i==1?1.38:1,origin+toSec(firstBeat-i))
  scheduleGuide()
  inputSince=performance.now();prevSongTime=time();guardUntil=-Infinity;state='play';ui()
  }catch(e){console.error(e);$('#go').textContent='无法解码，请在 Chrome 重试';$('#go').disabled=false}
  finally{lock=false}
 }
 function pause(){
- if(review)return
  if(state==='pause'){
   state='resume';remaining=3;ui();countIn()
  }else if(state==='play'||state==='resume'){
@@ -310,10 +339,10 @@ function countIn(){
 }
 function finish(){
  state='end';frozen=limit;stopRise();keys.clear()
- newRecord=score>highScore
+ newRecord=practice<0&&score>highScore
  if(newRecord){
   highScore=score
-  try{localStorage[bestKey]=score}catch{}
+  try{localStorage[bestKey()]=score}catch{}
  }
  ui()
 }
@@ -326,9 +355,6 @@ function judge(n,value,s,reason=''){
  if(!value)missAt=s
  n.done=true;n.grade=value;earned+=value
  combo=value?combo+1:0;best=Math.max(best,combo);score+=Math.round(value*(n.len?1500:1000)*(1+Math.min(30,combo)*.01))
- // Keep unlocked scenery through a broken chain. Only the ear and score
- // multiplier reset. Early inputs wait for the audible contact.
- if(stages&&gates[actStart.length]===combo)actStart.push(max(s,n.end))
  stamp=s;msg=reason||(value===1?'PERFECT':'GOOD')
  sub=value?timing(n.err):''
  if(value)punch(n,s,held)
@@ -353,7 +379,8 @@ function advance(s,cutoff=s){
    else {
     if(s>=n.roll){
      if(s<n.roll+.1){vibrate(19);recoil(.38)}
-     n.roll=Infinity
+     n.inner++
+     n.roll=n.inner<n.len?toSec(n.b+n.inner):Infinity
     }
     break
    }
@@ -369,7 +396,9 @@ function down(key,event){
   else $('#cue').textContent='保持按住'
   return
  }
- if(review||state!='play'||keys.has(key))return
+ if(state!='play'||keys.has(key))return
+ // A press made before this countdown ended belongs to the paused song.
+ if(event&&!manual&&event.timeStamp<inputSince)return
  const s=inputTime(event);advance(s);if(state!='play')return
  keys.add(key)
  if(holding)return
@@ -388,7 +417,7 @@ function down(key,event){
  }
 
  n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
- if(n.len){holding=n;n.id=key;n.q=q;n.double=n.len>1&&q===1&&streak>=3;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
+ if(n.len){holding=n;n.id=key;n.q=q;n.double=n.len>1&&q===1&&streak>=3;n.inner=1;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
  else judge(n,q,s)
 }
 function release(key,event){
@@ -433,15 +462,14 @@ function setOffset(value){
 function setGuide(value){
  guideLevel=value/100
  if(guide)guide.gain.value=guideLevel
- try{localStorage.sfGuide=guideLevel}catch{}
+ try{localStorage.sfCue=guideLevel}catch{}
 }
-for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,77,x=>{vol=x/100;if(drums)drums.gain.value=vol},'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,56,x=>flash=x/100,'%'],['重音提示',0,100,1,Math.round(guideLevel*100),setGuide,'%']]){
+for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,77,x=>{vol=x/100;if(drums)drums.gain.value=vol},'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,56,x=>flash=x/100,'%'],['节拍提示',0,100,1,Math.round(guideLevel*100),setGuide,'%']]){
  let l=document.createElement('label');l.innerHTML=name+'　<output>'+v+unit+'</output><input type=range min="'+min+'" max="'+max+'" step="'+step+'" value="'+v+'">';$('#panel').append(l)
  if(set===setOffset)offsetInput=l.querySelector('input')
  l.oninput=e=>{set(+e.target.value);l.firstElementChild.textContent=e.target.value+unit}
 }
 onkeydown=e=>{
- if(review)return
  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey)return
  let k=e.code
  if(k=='KeyM')return $('#sound').click()
@@ -464,8 +492,9 @@ const group=(p,...a)=>add(p,new T.Group(),...a),mesh=(p,geo,mat,...a)=>add(p,new
 function tor(p,r,w,mat,y=0){let m=mesh(p,new T.TorusGeometry(r,w,6,64),mat,0,y);m.rotation.x=PI/2;return m}
 const board=group(S),actor=group(S);actor.add(g.scene)
 const award=await goldStage(R,actor)
-S.add(new T.HemisphereLight(0xffeedb,0xd6a1d9,1.5))
-add(S,new T.DirectionalLight(0xffe8d2,2.7),4,7,5)
+const ambient=new T.HemisphereLight(0xffeedb,0xd6a1d9,1.5)
+S.add(ambient)
+const key=add(S,new T.DirectionalLight(0xffe8d2,2.7),4,7,5)
 const backLight=add(S,new T.DirectionalLight(0xffb550,5),-4,3,-3)
 const fill=add(S,new T.DirectionalLight(0xc9ddff,1.7),-3,1,3)
 function texture(){
@@ -486,35 +515,74 @@ function ellipse(x,y,r,col,w=3,sy=.34){
 
 // Camera-relative coordinates on a continuous helical staircase.
 S.fog=new T.Fog(0x401621,10.4,19.6)
-const beams=$('#beams')
 const SKY=$('#sky');$('#outer').style.backgroundImage='url('+SKY.src+')'
-const showConcert=concert||stages?await concertStage(S,SKY):null
+const backdrop=await concertStage(S,SKY)
 const arc=.84,rise=.63,rad=1.98
+const FAR=4.75 // records further round the stairs would sit behind the combo
 function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
 const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,roughness:.22}),edge=basic(0xffce71),hot=basic(0xff5da7)
 const base=new T.CylinderGeometry(.683,.655,.095,64),face=new T.CircleGeometry(.681,64),side=lit(0x54222b),hole=basic(0x160d1a)
 const dim=basic(0x73453b),rim=basic(0xffedb1),pinkRim=basic(0xff89c3)
-const layout=[{b:-1},...scoreNotes().flatMap(n=>n.len?[n,{b:n.b+n.len,tail:true}]:[n])]
-// Tail pads use the bridge judgement for the jump off the bridge.
-let sourceIndex=-1,gesture=0
-for(const pad of layout){
- if(pad.b>=0&&!pad.tail)sourceIndex++
- pad.source=sourceIndex
- if(pad.b%1)pad.listen=18+(gesture++%2)
-}
 const quick=basic(0x55f7ee)
-const pads=layout.map((n,i)=>{
- const p=group(board),h=n.len||n.tail
+let layout=[],pads=[]
+const rings=new Map()
+function ring(p,r,w,mat,y=0){
+ const id=r+'/'+w
+ if(!rings.has(id))rings.set(id,new T.TorusGeometry(r,w,6,64))
+ const m=mesh(p,rings.get(id),mat,0,y);m.rotation.x=PI/2;return m
+}
+const label=new T.CircleGeometry(.214,32),spindle=new T.CircleGeometry(.041,16)
+function record(n,small){
+ const p=new T.Group(),h=n.len||n.tail
  mesh(p,base,side,0,-.052)
  mesh(p,face,vinyl).rotation.x=-PI/2
- let band=tor(p,.68,.016,h?pinkRim:edge)
- tor(p,.659,.009,h?hot:gold,-.084)
- mesh(p,new T.CircleGeometry(.214,32),h?hot:n.burst?quick:gold,0,.005).rotation.x=-PI/2
- mesh(p,new T.CircleGeometry(.041,16),hole,0,.01).rotation.x=-PI/2
- tor(p,.21,.005,rim,.012)
- const small=layout[i-1]?.b===n.b-.5||layout[i+1]?.b===n.b+.5
+ const band=ring(p,.68,.016,h?pinkRim:edge)
+ ring(p,.659,.009,h?hot:gold,-.084)
+ mesh(p,label,h?hot:n.burst?quick:gold,0,.005).rotation.x=-PI/2
+ mesh(p,spindle,hole,0,.01).rotation.x=-PI/2
+ ring(p,.21,.005,rim,.012)
  return {p,n,band,scale:small?.62:1}
-})
+}
+// The jump that leaves each record. Four whole steps in a row share one
+// continuous phrase. Wide gaps turn into long, high leaps.
+function choreograph(){
+ let gesture=0,wide=0
+ for(const [i,a] of layout.entries()){
+  const d=layout[i+1]
+  if(a.b%1)a.listen=18+(gesture++%2)
+  if(!d||a.len)continue
+  const span=d.b-a.b
+  if(span<.8)a.step={clip:7,lift:.26}
+  else if(span<1.2){
+   const clip=[0,1,2,8,0,3,9,10][floor(d.b)%8]
+   a.step={clip,lift:clip===0?.87:clip===1?.94:clip===8?.66:.57}
+  }else if(span<=2)a.step={clip:wide++%3===1?1:0,lift:span<1.8?1.12:1.24}
+  else a.step={clip:0,lift:1.72,hang:true}
+ }
+ for(let i=0;i+4<layout.length;i++){
+  const from=layout[i].b
+  if(from<0||from%4||layout[i].phrase)continue
+  if([0,1,2,3].every(j=>!layout[i+j].len&&!layout[i+j].tail&&layout[i+j+1].b===from+j+1))
+   for(let j=0;j<4;j++)Object.assign(layout[i+j],{phrase:true,step:{clip:14+j,lift:[.43,.82,1.01,.54][j]}})
+ }
+}
+function setStage(){
+ for(const {p} of pads)board.remove(p)
+ layout=[{b:firstBeat-1,source:-1}]
+ notes.forEach((n,source)=>{
+  // Shared by the drawing code. The judged fields stay on the note itself.
+  layout.push({b:n.b,len:n.len,burst:n.burst,source})
+  if(n.len)layout.push({b:n.b+n.len,tail:true,source})
+ })
+ choreograph()
+ pads=layout.map((n,i)=>record(n,layout[i-1]?.b===n.b-.5||layout[i+1]?.b===n.b+.5))
+}
+const padAt=b=>{const i=nodeAt(b);return pads[i].n.b===b?pads[i]:pads[i+1]}
+function nodeAt(b){
+ let lo=0,hi=max(0,layout.length-2)
+ while(lo<hi){const m=lo+hi+1>>1;if(layout[m].b<=b)lo=m;else hi=m-1}
+ return lo
+}
 // Modular bridge: the top, lit edges and grooves all follow the same spline.
 function strip(mat,N=96,withUV=false){
  const geo=new T.BufferGeometry(),pos=new T.BufferAttribute(new Float32Array((N+1)*6),3),ix=[]
@@ -571,8 +639,8 @@ const flow=new T.ShaderMaterial({
   }`
 })
 const bridgeLight=strip(flow,48)
-const passedBar=basic(0x75304b),aheadBar=basic(studio?0xf574a7:0xffb0c7)
-for(let i=0;i<16;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
+const passedBar=basic(0x75304b),aheadBar=basic(0xffb0c7)
+for(let i=0;i<32;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
 // Sample the actual wrist and toe paths from Ballet. Cache only rig-space
 // points, never screen positions, so pause, seek and camera turns are safe.
 const trailSteps=24,jointFrames=[]
@@ -622,7 +690,7 @@ function jointsAt(f,inverse){
  return jointFrames[f]
 }
 function traceLimbs(dance,cycle,sec,m,energy){
- const enabled=dance>=0&&dance<27.85&&!reducedMotion.matches&&flash>0
+ const enabled=dance>=firstBeat&&dance<lastBeat+.85&&!reducedMotion.matches&&flash>0
  if(!enabled){
   for(const r of ribbons)r.draw(0,0)
   return
@@ -650,7 +718,7 @@ function traceLimbs(dance,cycle,sec,m,energy){
  const merge=1-cl(ribbons[0].path[0].distanceTo(ribbons[1].path[0])/.37)
  ribbons.forEach(({path,mat,draw},i)=>{
   const length=path[0].distanceTo(path[6])+path[6].distanceTo(path[trailSteps])
-  const gain=smooth(length/.69)*smooth(dance/.32)*min(1.4,1.76*flash)
+  const gain=smooth(length/.69)*smooth((dance-firstBeat)/.32)*min(1.4,1.76*flash)
   mat.uniforms.gain.value=gain*(i<2?1.22-.44*merge:.62)
   draw(0,gain>.02?1:0,(q,t)=>{
    const j=Math.round(t*trailSteps),v=path[j]
@@ -663,7 +731,7 @@ function traceLimbs(dance,cycle,sec,m,energy){
   })
  })
 }
-function holdBeat(b){return layout.some(n=>n.len&&b>=n.b&&b<n.b+n.len)}
+function holdBeat(b){const n=layout[nodeAt(b)];return !!n.len&&b>=n.b&&b<n.b+n.len}
 // Side stacks with independent diaphragms pass the camera as the player climbs.
 const speakers=group(S),drums3=[],black=lit(0x200d1a),coneMat=lit(0x333042),brass=lit(0x9e4918)
 const cab=new T.CylinderGeometry(.93,.89,.36,48),cone=new T.ConeGeometry(.75,.29,40,1,true),cap=new T.SphereGeometry(.28,24,12)
@@ -677,48 +745,12 @@ for(let j=0;j<12;j++){
  mesh(membrane,cap,black,0,.102);tor(membrane,.274,.015,gold,.18)
  drums3.push({p,membrane})
 }
-const coneDrive={value:0}
-if(studio){
- // Keep specular highlights on the brass, but let the cabinets fall into shadow.
- brass.color.set(0x71341c)
- coneMat.color.set(0x1a1121)
- black.color.set(0x100916)
- edge.color.set(0xbe773b)
- // Engrave the cone in its local coordinates so the fine brass marks
- // foreshorten with the speaker. All twelve share one beat envelope.
- coneMat.onBeforeCompile=shader=>{
-  shader.uniforms.coneDrive=coneDrive
-  shader.vertexShader='varying vec2 coneXY;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-   '#include <begin_vertex>\n coneXY=position.xz;')
-  shader.fragmentShader='varying vec2 coneXY; uniform float coneDrive;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
-   float radius=length(coneXY);
-   float aa=max(.003,fwidth(radius));
-   float angle=atan(coneXY.y,coneXY.x);
-   float engraving=cos(36.*angle);
-   float tick=smoothstep(.48,.9,engraving);
-   float start=.583-.045*step(.8,cos(12.*angle))-.04*coneDrive;
-   float mark=smoothstep(start-aa,start+aa,radius)*(1.-smoothstep(.647-aa,.647+aa,radius));
-   float ring=1.-smoothstep(.002,.006+aa,abs(radius-.416));
-   outgoingLight*=.93+.07*cos(175.*radius)*(1.-smoothstep(.01,.03,aa));
-   outgoingLight+=vec3(1.,.39,.095)*(.065+.35*coneDrive)*(tick*mark+.45*ring);
-   #include <opaque_fragment>`)
- }
- S.fog=new T.Fog(0x391321,9.85,16.8)
-}
 const glow=add(S,new T.PointLight(0xffde75,0,4),0,0,0)
-add(S,new T.DirectionalLight(0xffda77,4.8),3,2,-2)
+const side2=add(S,new T.DirectionalLight(0xffda77,4.8),3,2,-2)
 g.scene.traverse(m=>{
  if(m.isMesh&&m.material.isMeshStandardMaterial){
-  if(studio&&m.material.name==='Smoke')m.material.roughness=.12
   m.material.onBeforeCompile=shader=>{
    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
-   studio?`
-   // A narrow champagne sidelight, strongest on the outside of the turn.
-   float rim = 1.0 - clamp(dot(normal,normalize(vViewPosition)),0.,1.);
-   float side = smoothstep(-.45,.8,-normal.x + .4*normal.y);
-   outgoingLight *= vec3(1.12,1.13,1.18);
-   outgoingLight += mix(vec3(.61,.28,.12),vec3(2.,1.37,.66),side)*pow(rim,2.6);
-   #include <opaque_fragment>`:
    'outgoingLight += vec3(1.,.51,.16)*pow(1.-max(0.,dot(normal,normalize(vViewPosition))),3.)*.83;\n#include <opaque_fragment>')
   }
  }
@@ -783,10 +815,10 @@ function lightContact(act,sec){
  const age=act?sec-act.s:Infinity
  pulseMesh.visible=flash>0&&!!act&&!act.departed&&age>=0&&age<act.life
  if(!pulseMesh.visible)return
- const pad=pads.find(o=>o.n.b===act.beat)
+ const pad=padAt(act.beat)
  const u=pulseMesh.material.uniforms
  u.phase.value=age/act.life
- u.gain.value=flash*(studio?1.52:1.93)*act.strength
+ u.gain.value=flash*1.93*act.strength
  u.reach.value=reducedMotion.matches?0:act.release?.94:act.accent?.79:.51
  u.release.value=act.release?1:0
  u.tint.value.set(act.bridge?0xff65aa:0xffbb36)
@@ -800,31 +832,40 @@ const dustGeo=new T.BufferGeometry(),coords=new Float32Array(1400*3)
 for(let i=0;i<1400;i++)coords.set([4.7*sin(i*78),14*((i*.618)%1)-5,5*cos(i*21)-1],i*3)
 dustGeo.setAttribute('position',new T.BufferAttribute(coords,3))
 const dust=add(S,new T.Points(dustGeo,new T.PointsMaterial({size:.015,color:0xffef9a,transparent:true,opacity:.78})))
-function environment(b,cycle,power,now,energy,charge){
- const dark=smooth(-b*1.25),alt=cycle*rise
- const change=studio?smooth(b-14):0
- beams.style.opacity=studio?(.12+change*.25+power*.2)*flash:cl((energy+charge*.45)*(.48+power)*flash*1.65)
- if(energy||charge)beams.style.transform='rotate('+(reducedMotion.matches?0:8*sin(b*.75))+'deg)'
- SKY.style.transform='translate('+2.2*sin(cycle*.28)+'%,'+(-1.2+1.2*cos(cycle*.44))+'%) scale('+(1.09+.084*sin(.16*cycle)**2+power*.1)+')'
- const brightness=studio?.75-.32*dark+.14*power+.09*change:.86-.45*dark+power*.32+energy*.12+charge*.07
- SKY.style.filter='brightness('+brightness+') saturate('+((studio?1.03:1.16)-dark*.64)+')'
- if(studio){
-  const beat=floor(b)
-  coneDrive.value=state!=='menu'&&beat>=0&&beat<=lastBeat&&!reducedMotion.matches
-   ?flash*weight(beat)*Math.exp(-7*(b-beat)):0
+// Lighting follows the arrangement. Each change lands on its first beat.
+function lookAt(b){
+ const i=sectionAt(max(0,b)),now=sections[i]
+ // The climb ends in the neon room, so the drop must leave from there.
+ const was=i===5?{look:[0,1,0,0],energy:.92}:sections[i-1]??now
+ const t=i?smooth((b-now.b)/(i===5||i===6?.4:.85)):1
+ let w=now.look.map((v,j)=>was.look[j]*(1-t)+v*t),energy=was.energy*(1-t)+now.energy*t,dim=1
+ if(i===0)dim=.5+.5*smooth(b/26)
+ if(i===3)dim=.84
+ if(i===4){
+  // Forty beats of climbing from the blue room into the neon one.
+  const k=smooth((b-118)/36);w=[w[0]*(1-k),k,0,0];energy=.3+.62*k
  }
+ // The house goes dark in both rests and comes back on the drop.
+ const out=max(smooth((b-30.1)/.5)*(b<32?1:0),smooth((b-160.7)/.6)*(b<164?1:0))
+ return {i,w,energy,dim:dim*(1-.84*out),out}
+}
+function environment(b,cycle,power,now,energy,L){
+ const alt=cycle*rise,dark=1-L.dim
+ const lamp=.3+.7*L.dim
+ ambient.intensity=1.5*lamp;key.intensity=2.7*lamp;side2.intensity=4.8*(.5+.5*L.dim)
  for(let [i,{p,membrane}] of drums3.entries()){
   let col=i%2?1:-1,phase=cycle*.26+(col===1?1.2:0)
   let z=-2.55+1.87*cos(phase)
-  p.position.set(col*(3.28+.53*sin(phase)),((floor(i/2)*2.36+44-alt+col*.76)%14.16)-4.2,z)
+  p.position.set(col*(3.28+.53*sin(phase)),((floor(i/2)*2.36+44000*14.16-alt+col*.76)%14.16)-4.2,z)
   p.rotation.y=-col*(.54+.21*cos(phase));p.rotation.x=.03*sin(now)
   p.visible=p.position.y<8.4
-  membrane.position.y=studio?.05+.19*coneDrive.value:.05+.14*power+(.074+energy*.14)*(1-dark)*Math.exp(-9*(b-floor(b)))
+  const beat=floor(b),thump=beat>=0&&beat<=lastBeatIndex?weight(beat)*Math.exp(-9*(b-beat)):0
+  membrane.position.y=.05+.14*power+(.074+energy*.14)*(1-.7*dark)*thump
  }
  dust.rotation.y=-.15*cycle+now*.035;dust.position.y=-2*sin(cycle*.26)
  for(let i=0;i<96;i++){
   let a=i*74.31+cycle*.09+.06*now,r=3.2+sin(i*.38)
-  dummy.position.set(r*sin(a),((i*3.751+60-alt-now*.24)%12)-3,r*cos(a))
+  dummy.position.set(r*sin(a),((i*3.751+6000-alt-now*.24)%12)-3,r*cos(a))
   dummy.scale.set(.34,i%7?1:2.2,.65)
   dummy.scale.multiplyScalar(1-smooth((dummy.position.z-1.1)/.9))
   dummy.rotation.set(i+now,i*.3+now*1.21,i*.91)
@@ -863,7 +904,7 @@ function impact(s,cycle){
  }
  // A delayed fan of sharp glints erupts at the rim. Keep its centre
  // open for the shoe, and use the actual radius on half-beat records.
- const size=pads.find(o=>o.n.b===p.beat).p.scale.x
+ const size=padAt(p.beat).p.scale.x
  if(!reducedMotion.matches&&flash>0){
   const t=cl((k-.025)/.88),rush=1-(1-t)**3
   const count=p.release?26:big?20:12
@@ -888,37 +929,41 @@ function impact(s,cycle){
 
 
 // Poses describe the travel between contacts. The first quarter accepts weight.
+// Rise quickly, float at the top, then drop onto the beat.
+const float=t=>t<.46?1-(1-t/.46)**2:1-((t-.46)/.54)**2.7
+// Long leaps hold the split at the apex instead of playing it in slow motion.
+const split=u=>u<.4?.5*smooth((u-.08)/.32):u<.82?.5+.05*sin(PI*(u-.4)/.42):.5+.5*smooth((u-.82)/.18)
 function motion(b,cycle){
- let i=0;while(i<layout.length-2&&layout[i+1].b<=b)i++
- const a=layout[i],d=layout[i+1],span=d.b-a.b,u=cl((b-a.b)/span)
- const launch=notes[a.source],run=launch?.streak||0
- const t=cl((u-launchPhase)/(1-launchPhase)),travel=smooth(t),jump=4*t*(1-t)
- // Clips 14–17 form a continuous four-beat phrase. Use it only where
- // the chart has four uninterrupted full steps, never on a half-beat.
- const linked=b>=0&&b<4||b>=8&&b<12
- // A broad leap into each downbeat, smaller linking steps between accents.
- let clip=span<.8?7:[0,1,2,8,0,3,9,10][d.b%8]
- if(linked)clip=14+a.b%4
- if(clip===10&&run>=3)clip=11
- if(a.len)return {pos:loc(0),pose:(launch?.double?12:4)+u,jump:0,angle:.08}
- if(b< -1)return {pos:loc(-1-cycle),pose:5+smooth((b+5.8)/4.8),jump:0,angle:.08}
- if(sample&&b>=lastBeat)return {pos:loc(0),pose:1+.18*sin(PI*cl((b-lastBeat)/.62)),jump:0,angle:.08}
- if(b>=27){
-  let t=cl((b-27)/1.43),pos=loc(27-cycle)
+ const last=layout.at(-1)
+ if(b<firstBeat-1)return {pos:loc(firstBeat-1-cycle),pose:5+smooth((b-firstBeat+5.8)/4.8),jump:0,angle:.08}
+ if(b>=last.b){
+  if(practice>=0)return {pos:loc(last.b-cycle),pose:1+.18*sin(PI*cl((b-last.b)/.9)),jump:0,angle:.08}
+  const t=cl((b-last.b)/1.75),pos=loc(last.b-cycle)
   pos.y+=2.45*smooth((t-.22)/.78)
+  pos.x+=.62*smooth((t-.15)/.7)
   const curtain=combo===notes.length&&!strays
   return {pos,pose:(curtain?13:6)+min(.75,t),jump:smooth(t),angle:.08}
  }
+ const i=nodeAt(b),a=layout[i],d=layout[i+1],span=d.b-a.b,u=cl((b-a.b)/span)
+ const launch=notes[a.source],run=launch?.streak||0
+ // Long bridges repeat a two-beat turn. The final sample stays on its end pose.
+ if(a.len){
+  const turns=max(1,a.len/2),v=u*turns
+  return {pos:loc(0),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,angle:.08}
+ }
+ const ground=a.step.hang?.12:launchPhase
+ const t=cl((u-ground)/(1-ground)),travel=smooth(t),jump=float(t)
+ let {clip,lift,hang}=a.step
+ if(clip===10&&run>=3){clip=11;lift=.94}
  let pos=loc(a.b-cycle).lerp(loc(d.b-cycle),travel)
- const lift=linked?[.43,.82,1.01,.54][clip-14]:span<.8?.26:clip===0?.87:clip===1||clip===11?.94:clip===8?.66:.57
  // Blend in the earned extension only once the takeoff has been judged.
  const extension=run?smooth((b-toBeat(launch.at))/.3)*min(1,run/8):0
  pos.y+=jump*lift*(1+.21*extension)
  pos.x+=.075*jump
  // Keep an unbroken arm phrase over both half-beat jumps. The
  // first half gathers at the ear, the second flicks the hand overhead.
- const listen=a.listen??d.listen
- return {pos,pose:listen===undefined?clip+u:listen+b-Math.floor(a.b),jump,angle:.08}
+ const listen=span<.8?a.listen??d.listen:undefined
+ return {pos,pose:listen!==undefined?listen+b-floor(a.b):clip+(hang?split(u):u),jump,angle:.08}
 }
 // Only the choreography clock pauses. The audio cursor, input events and
 // shrinking timing ring continue to use the unmodified song time.
@@ -935,12 +980,8 @@ function spring(event,sec){
  const rebound=sin(PI*cl((age-.089)/.096))
  return event.strength*(.063*rebound-.185*press)
 }
-// Level the ends of the studio bridge as each record moves under the
-// supporting toe. Use the same vertical offset for the deck and record.
-function bridgeLift(q){return -rise*q*(1-smooth((abs(q)-.42)/.6))}
 function padPos(b,cycle,sec){
  const p=loc(b-cycle)
- if(studio&&layout.some(n=>n.b===b&&(n.len||n.tail)))p.y+=bridgeLift(b-cycle)
  p.y+=spring(bursts.findLast(e=>e.beat===b),sec)
  return p
 }
@@ -958,8 +999,8 @@ function frame(sec,ms,previewAge){
  const menu=state==='menu',end=state==='end',now=menu?ms/1000:sec
  if(menu||end){portrait(end,ms);return}
  if(actor.parent!==S)S.add(actor)
- const b=menu?-1:toBeat(sec),dance=menu?-1:toBeat(danceTime(sec))
- const cycle=menu?-1+.06*sin(now*1.8):min(lastBeat,max(-1,dance))
+ const b=toBeat(sec),dance=toBeat(danceTime(sec))
+ const cycle=min(lastBeat,max(firstBeat-1,dance))
  const act=contactAt(sec),age=act?sec-act.s:100,hold=!!holding
  const hit=act?cl(1-age/min(.205,act.life)):0,pain=cl(1-(sec-fxAt)/.29)
  const power=act?.departed?0:hit**2*flash*(act?.strength||0)*1.25
@@ -967,41 +1008,37 @@ function frame(sec,ms,previewAge){
  // Keep a successful early release lit until the scheduled tail hit.
  const sustainNote=holding||notes.find(n=>n.len&&n.grade&&sec>=n.s&&sec<n.end)
  const sliding=!!sustainNote&&sec>=sustainNote.s&&sec<sustainNote.end
- const midAge=sliding?sec-toSec(sustainNote.b+1):-1
+ const inner=sliding?floor(b-sustainNote.b):0
+ const midAge=inner>0&&inner<sustainNote.len?sec-toSec(sustainNote.b+inner):-1
  const mid=midAge>=0?Math.exp(-16*midAge):0
- const phase=actStart.filter(t=>t<=sec).length
- const elapsed=phase?sec-actStart[phase-1]:Infinity
  const still=reducedMotion.matches||!flash
- sceneMix=phase&&!(still||review)?phase-1+smooth(elapsed/.39):phase
- const energy=stages?sceneMix/3:combo<10?0:combo>=20?1:.55
- const blue=cl(1-abs(sceneMix-1)),neon=cl(1-abs(sceneMix-2)),sun=cl(sceneMix-2)
- if(stages){
-  S.fog.color.set(0x401621).lerp(new T.Color(0x151d45),blue).lerp(new T.Color(0x681351),neon).lerp(new T.Color(0xa44420),sun)
-  brass.color.set(0x9e4918).lerp(new T.Color(0x478ce4),blue).lerp(new T.Color(0xe23284),neon).lerp(new T.Color(0xffbe44),sun)
- }
+ const L=lookAt(b),phase=L.i
+ // Darken the count-in as well, and light the house on the first beat.
+ L.dim*=1-.55*smooth((firstBeat-b)*1.25)
+ const elapsed=b<firstBeat?Infinity:sec-toSec(sections[phase].b)
+ const [blue,neon,sun,day]=L.w
+ const energy=min(1,L.energy+(combo>=tiers[1]?.12:0))
+ S.fog.color.set(0x401621).lerp(new T.Color(0x151d45),blue).lerp(new T.Color(0x681351),neon).lerp(new T.Color(0xa44420),sun).lerp(new T.Color(0xc98a5a),day).multiplyScalar(.25+.75*L.dim)
+ brass.color.set(0x9e4918).lerp(new T.Color(0x478ce4),blue).lerp(new T.Color(0xe23284),neon).lerp(new T.Color(0xffbe44),sun+day)
  const m=motion(dance,cycle),landing=loc(0)
- if(menu){m.pos.set(-.24,.21+.08*sin(now*2),2.08);m.pose=6.75;m.angle=.05+.23*sin(now*1.65)}
- environment(menu?0:b,cycle,power,now,energy,charge)
- if(showConcert){
-  const level=still?0:flash*(concert?1:cl(sceneMix)*.74)
-  showConcert.update(b,cycle,level,charge,act?.release?age:-1,lastBeat,sceneMix,still)
- }
+ environment(b,cycle,power,now,energy,L)
+ backdrop.update(b,cycle,still?0:flash*(.35+.65*energy),charge,act?.release?age:-1,L,still)
  // Aim through the landing area. Keep impact zoom small, particularly
  // for the two adjacent half-beats, so the next disc stays in view.
- const follow=menu||reducedMotion.matches?0:m.jump
+ const follow=reducedMotion.matches?0:m.jump*(L.out?1.5:1)
  const kick=haptics&&!reducedMotion.matches?power+.23*mid:0
  // One short counterstroke on the rebound, independent of frame rate.
  const rebound=kick&&age<.15?sin(TAU*age/.096)*Math.exp(-19*age)*kick:0
  // Ease toward the outside of the turn and keep the next disc to the
  // right. Never rotate the camera with the dancer's pirouette.
- const drift=menu||reducedMotion.matches?0:sin(.5*cycle-.4)
- const sway=(studio?.14:.32)*drift
+ const drift=reducedMotion.matches?0:sin(.5*cycle-.4)
+ const sway=.32*drift
  cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.27)
- const aim=V(.115+.045*follow+(studio?.04:.085)*drift,1.65+.07*follow,0)
- const yaw=studio?-.42:still?0:-.34*blue-.12*neon-.41*sun
+ const aim=V(.115+.045*follow+.085*drift,1.65+.07*follow,0)
+ const yaw=still?0:-.34*blue-.12*neon-.41*sun-.2*day
  if(!still){
-  cam.position.y+=.72*blue-.38*neon+.26*sun
-  cam.position.z+=.61*blue-.26*neon+.36*sun
+  cam.position.y+=.72*blue-.38*neon+.26*sun+.5*day
+  cam.position.z+=.61*blue-.26*neon+.36*sun+.5*day+.7*L.out
  }
  if(yaw){
   // Pivot around the supporting foot so the bridge turns into depth.
@@ -1015,32 +1052,27 @@ function frame(sec,ms,previewAge){
  }
  cam.lookAt(aim)
  cam.rotateZ(.009*drift+kick*.012)
- cam.setViewOffset(720,1280,57*yaw,menu?49:61+kick*9+rebound*13,720,1280);cam.updateMatrixWorld()
+ cam.setViewOffset(720,1280,57*yaw,61+kick*9+rebound*13,720,1280);cam.updateMatrixWorld()
  // Small sideways check on a miss. Ease back before the next contact.
  const slip=cl((sec-missAt)/.205)
- const wobble=menu||reducedMotion.matches?0:sin(TAU*slip)*(1-slip)**2
+ const wobble=reducedMotion.matches?0:sin(TAU*slip)*(1-slip)**2
  actor.position.copy(m.pos)
  actor.position.y+=.018+(act?.departed?0:(1-m.jump)*spring(act,sec))
  actor.rotation.set(0,m.angle+yaw-.19*wobble,.23*wobble)
- actor.scale.setScalar(menu?1.34:1.11)
+ actor.scale.setScalar(1.11)
  mixer.setTime(m.pose)
- shadow.position.copy(landing);shadow.position.y+=.024;shadow.visible=!menu;shadow.material.opacity=.65*(1-m.jump)
+ shadow.position.copy(landing);shadow.position.y+=.024;shadow.visible=true;shadow.material.opacity=.65*(1-m.jump)
  shadow.position.y+=act&&!act.departed?spring(act,sec):0
  glow.position.copy(landing);glow.position.y+=.59;glow.position.z+=.58;glow.color.set(hold?pink:0xffc154)
- glow.intensity=menu?2.4:hold&&sec>=holding.s?3.5+charge*6:(act?.departed?0:hit*10*flash)+energy*1.5
- if(studio&&!menu)glow.intensity*=.58
- let start=max(-1-cycle,-1.6),until=min(lastBeat-cycle,6.35)
- const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-(remix?.6:1.5)&&n.b<cycle+5.85)
- const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(6.35,left+bridgeNote.len):0
+ glow.intensity=hold&&sec>=holding.s?3.5+charge*6:(act?.departed?0:hit*10*flash)+energy*1.5+7*L.out
+ let start=max(firstBeat-1-cycle,-1.6),until=min(lastBeat-cycle,FAR)
+ const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-.6&&n.b<cycle+FAR-.5)
+ const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(FAR,left+bridgeNote.len):0
  const wireY=-.28
  // Route the cable below both the levelled vinyl and its spring travel.
  const compression=min(0,spring(act,sec))
  const flex=q=>{
   let y=act?compression*(1-smooth(abs(q-act.beat+cycle)/.67)):0
-  if(studio&&bridgeNote){
-   const end=q<left+bridgeNote.len/2?left:left+bridgeNote.len
-   y+=min(0,bridgeLift(end)-rise*(q-end))*(1-smooth((abs(q-end)-.44)/.46))
-  }
   return y
  }
  cable(start,until,path(.042,0,wireY,flex));filament(start,until,path(.014,.01,wireY+.021,flex))
@@ -1053,14 +1085,7 @@ function frame(sec,ms,previewAge){
  // The untraversed section carries the bright rails. Leave a muted
  // ribbon behind the feet and a short moving highlight on the next stripe.
  // Seat both ends just below the vinyl and flex the deck on contact.
- const press=bridgeNote&&act?.bridge?spring(act,sec):0
- const profile=studio&&bridgeNote?q=>{
-  const t=q-left,remain=bridgeNote.len-t
-  const entry=1-smooth((t-.28)/.39),exit=1-smooth((remain-.28)/.39)
-  const y0=bridgeLift(left)+(act?.release?0:press)
-  const y1=bridgeLift(left+bridgeNote.len)+(act?.release?press:0)
-  return .047+entry*(y0-rise*t-.08)+exit*(y1+rise*remain-.08)
- }:null
+ const profile=null
  const front=max(0,left)
  pastBridge(left,min(0,right),path(.52,0,-.047,profile))
  bridge(front,right,path(.52,0,-.047,profile))
@@ -1071,19 +1096,20 @@ function frame(sec,ms,previewAge){
  flow.uniforms.ready.value=sliding&&canRelease(sustainNote,sec)?1:0
  bridgeLight(front,sliding?right:front,path(.51,0,-.034,profile))
  bars.forEach((o,i)=>{
-  o.visible=!!bridgeNote
+  const count=bridgeNote?max(12,8*bridgeNote.len):0
+  o.visible=i<count
   if(!o.visible)return
-  let q=left+(i+.5)*bridgeNote.len/bars.length;o.visible=q<right;o.position.copy(loc(q));o.position.y-=.023;o.rotation.y=arc*q-.26-PI/2
-  if(profile)o.position.y+=profile(q)
+  let q=left+(i+.5)*bridgeNote.len/count;o.visible=q<right;o.position.copy(loc(q));o.position.y-=.023;o.rotation.y=arc*q-.26-PI/2
   o.material=q<0?passedBar:q<.26&&hold?rim:aheadBar
  })
  for(let {p,n,band,scale} of pads){
-  const d=n.b-cycle
-  p.visible=d>=-1.55&&d<6.35;if(!p.visible)continue
+  const d=n.b-cycle,near=d>=-1.55&&d<FAR
+  // Only the records on this turn of the stairs stay in the scene graph.
+  if(near!==!!p.parent){if(near)board.add(p);else board.remove(p)}
+  if(!near)continue
   p.position.copy(padPos(n.b,cycle,sec))
-  if(menu&&n.b===-1)p.position.set(-.24,-.03,2.08)
   let pulse=act?.beat===n.b?hit*act.strength:0
-  const size=menu&&n.b===-1?1.31:scale*(1-.040*max(0,d))*smooth((6.35-d)*1.05)*smooth((d+1.55)*1.9)
+  const size=scale*(1-.040*max(0,d))*smooth((FAR-d)*1.05)*smooth((d+1.55)*1.9)
   p.scale.set(size*(1+.126*pulse),size,size*(1+.126*pulse))
   band.material=n.len||n.tail?pinkRim:d<-.24||n.b<target&&b>=n.b+.11?dim:n.b===next?.b||n.b===preview?rim:n.burst?quick:edge
   p.rotation.y=-.93*d+now*(1.4+2*pulse)
@@ -1092,14 +1118,14 @@ function frame(sec,ms,previewAge){
  lightContact(act,sec)
  R.render(S,cam)
  ctx.clearRect(0,0,720,1280)
- if(!studio&&power>.001){
+ if(power>.001){
   let g=ctx.createRadialGradient(360,715,250,360,715,772);g.addColorStop(0,'#ffdf4200');g.addColorStop(1,'#ffba30');ctx.globalAlpha=power*.32;ctx.fillStyle=g;ctx.fillRect(0,0,720,1280);ctx.globalAlpha=1
  }
  if(pain){ctx.fillStyle='rgba(255,25,50,'+.21*pain*flash+')';ctx.fillRect(0,0,720,1280)}
  // Keep the upcoming vinyl legible through the previous impact,
  // especially when adjacent half-beats overlap.
- const pad=next&&pads.find(p=>p.n.b===target)
- if(!still&&dance>=0&&dance<27.85){
+ const pad=next&&padAt(target)
+ if(!still&&dance>=firstBeat&&dance<lastBeat+.85){
   const face=screen(V(0,.08,0).applyMatrix4(skull.matrixWorld))
   const cue=pad&&target-b<1.7?screen(pad.p.position):null
   lightFX.play({sec,b,face,cue,energy,flash,hit,charge,elapsed,
@@ -1118,7 +1144,7 @@ function frame(sec,ms,previewAge){
  // A small unfilled mark confirms an early press without lighting the stage.
  const pending=bursts.at(-1)
  if(pending&&sec<pending.s){
-  const accepted=pads.find(p=>p.n.b===pending.beat).p
+  const accepted=padAt(pending.beat).p
   const fraction=cl((sec-pending.input)/(pending.s-pending.input))
   ctx.beginPath();discPath(accepted.position,(.28+.34*fraction)*accepted.scale.x)
   ctx.strokeStyle=white;ctx.lineWidth=4;ctx.stroke()
@@ -1135,7 +1161,7 @@ function frame(sec,ms,previewAge){
   }
   // Segments light up at the actual release threshold. Keep the target
   // ring continuous so the closing distance stays easy to judge.
-  const tail=pads.find(o=>o.n.b===sustainNote.b+sustainNote.len).p
+  const tail=padAt(sustainNote.b+sustainNote.len).p
   ctx.save();ctx.globalAlpha=ready?.94:.63
   ctx.lineWidth=ready?7:5;ctx.strokeStyle=ready?lime:pink
   ctx.setLineDash([16,11]);ctx.beginPath()
@@ -1147,7 +1173,7 @@ function frame(sec,ms,previewAge){
   const progress=cl((sec-holding.s)/(holding.end-releaseWindow-holding.s))
   const radius=106
   ctx.save()
-  drawGlow(x,y,126,ready?'#ffd594':'#ff3680',studio?.19:.43,.37)
+  drawGlow(x,y,126,ready?'#ffd594':'#ff3680',.43,.37)
   ctx.lineCap='round'
   for(const [fraction,col,width] of [[1,'#381026',12],[progress,ready?lime:pink,8]]){
    ctx.beginPath()
@@ -1164,7 +1190,7 @@ function frame(sec,ms,previewAge){
   const c=next.len?pink:next.burst?'#63ffed':lime
   if(d<1.42||hold){
    const k=cl(d/(hold?next.len:1))
-   const mul=1+k*(studio?(hold?.40:.51):(hold?.56:.84))
+   const mul=1+k*(hold?.56:.84)
    ctx.save();ctx.globalAlpha=hold?1:cl((1.42-d)*5)*(d<.65?1:.60+.40*smooth(age/.09))
    ctx.shadowColor=c;ctx.shadowBlur=14
    const radius=.68*pad.p.scale.x
@@ -1173,13 +1199,13 @@ function frame(sec,ms,previewAge){
    const bottom=discPath(p,radius*mul)
    ctx.strokeStyle='#24121b';ctx.lineWidth=10;ctx.stroke()
    ctx.strokeStyle=white;ctx.lineWidth=5;ctx.stroke()
-   if(!hold&&Math.abs(next.s-sec)<=windowSec)drawGlow(x,y,r*1.3,c,studio?.23:.58,.43)
+   if(!hold&&Math.abs(next.s-sec)<=windowSec)drawGlow(x,y,r*1.3,c,.58,.43)
    ctx.restore()
-   if(next.len&&!hold)text(next.len===1?'短桥':'长桥',x,bottom+30,28,white)
+   if(next.len&&!hold)text(next.len===1?'短桥':next.len>2?'超长桥':'长桥',x,bottom+30,28,white)
    if(next.burst&&!hold){
-    for(let j=1;j<=3;j++){
+    for(let j=1;j<=next.run;j++){
      ctx.fillStyle=j<next.burst?'#4d5d64':j===next.burst?white:c
-     ctx.beginPath();ctx.arc(x+(j-2)*19,bottom+19,j===next.burst?7:5,0,TAU);ctx.fill()
+     ctx.beginPath();ctx.arc(x+(j-(next.run+1)/2)*19,bottom+19,j===next.burst?7:5,0,TAU);ctx.fill()
     }
    }
    if(!hold&&d>0){
@@ -1187,128 +1213,86 @@ function frame(sec,ms,previewAge){
    }
   }
  }
- const accent=[lime,'#75deff','#ff79c3','#ffda4a'][phase]
+ const accent=blue>.5?'#75deff':neon>.5?'#ff79c3':lime
  const wash=ctx.createLinearGradient(0,0,0,192)
  wash.addColorStop(0,'#0a0415f0');wash.addColorStop(1,'#0a041500')
  ctx.fillStyle=wash;ctx.fillRect(0,0,720,192)
- ctx.fillStyle='#ffffff3a';ctx.fillRect(33,110,654,5);ctx.fillStyle=accent;ctx.fillRect(33,110,654*cl(sec/limit),5)
- if(studio&&combo){
-  text(combo,33,161,53+hit*6,lime,'left')
-  const x=45+ctx.measureText(String(combo)).width
-  text('COMBO',x,153,22,white,'left')
-  for(let i=0;i<3;i++){
-   ctx.fillStyle=combo>=[5,10,20][i]?lime:'#ffffff4d'
-   ctx.fillRect(x+26*i,161,21,4)
-  }
- }else{
-  text(acts[phase],33,61,34,white,'left')
-  text('STAGE  0'+(phase+1),35,92,21,accent,'left')
- }
+ ctx.fillStyle='#ffffff3a';ctx.fillRect(33,110,654,5);ctx.fillStyle=accent;ctx.fillRect(33,110,654*cl((sec-startAt)/(limit-startAt)),5)
+ text(sections[phase].name,33,61,34,white,'left')
+ text('ACT  0'+(phase+1),35,92,21,accent,'left')
  text(points(score),588,77,49+hit*4,white,'right')
- if(!studio){
-  const milestone=combo>=20?20:combo>=10?10:5
-  const n=notes[cursor-1-(combo-milestone)]
-  const age=combo>=milestone&&n?sec-max(n.at,n.end):1
-  award.medal(ctx,age<0?milestone-1:combo,previewAge??age,reducedMotion.matches?0:flash)
+ {
+  const reached=tiers.filter(k=>combo>=k).length
+  const n=reached&&notes[cursor-1-(combo-tiers[reached-1])]
+  const age=n?sec-max(n.at,n.end):1
+  award.medal(ctx,age<0?reached-1:reached,age,reducedMotion.matches?0:flash)
  }
- if(combo&&!studio){
+ if(combo&&b<lastBeatIndex+.35){
   const scrim=ctx.createRadialGradient(89,338,6,89,338,97)
   scrim.addColorStop(0,'#130b20c4');scrim.addColorStop(1,'#130b2000')
   ctx.fillStyle=scrim;ctx.fillRect(0,240,190,200)
   if(energy)drawGlow(89,350,100,lime,energy*(.25+hit*.3))
   text(combo,89,355,76+hit*13,lime);text('COMBO',89,387,22)
-  if(combo>=5){
+  if(combo>=tiers[0]){
    for(let i=0;i<3;i++){
     const x=67+i*22
-    ctx.fillStyle=combo>=[5,10,20][i]?lime:'#ffffff4d'
+    ctx.fillStyle=combo>=tiers[i]?lime:'#ffffff4d'
     ctx.beginPath();ctx.moveTo(x,397);ctx.lineTo(x+7,405);ctx.lineTo(x,413);ctx.lineTo(x-7,405);ctx.fill()
    }
   }
  }
- if(b<-.08&&cursor===0){
-  let count=Math.ceil(-b)
+ sectionCard(phase,elapsed,still)
+ if(b<firstBeat-.08&&cursor===0){
+  let count=Math.ceil(firstBeat-b)
   text(count>3?'准备':count,360,460,count>3?52:92,lime)
   text('白圈收至碟边时点按',360,1160,31)
  }else if(!hold&&sec-stamp<.34){
   let k=cl((sec-stamp)/.34)
   ctx.save();ctx.globalAlpha=cl((1-k)*2)
-  const labelY=(studio?1186:1119)-43*k
-  text(msg,161,labelY,39+11*hit,combo?lime:'#ff7974');if(sub&&sub!=='正中')text(sub,161,labelY+40,27);ctx.restore()
+  const labelY=1119-43*k
+  text(msg,161,labelY,39+11*hit,!combo?'#ff7974':day>.5?white:lime);if(sub&&sub!=='正中')text(sub,161,labelY+40,27);ctx.restore()
  }
  if(!hold&&next&&next.b-b<1.68&&next.b>b){
-  const line=review?1167:1206
-  if(next.len)text(next.len===1?'短桥　按住一拍':'长桥　按住两拍',360,line,31,'#ffc0dd')
-  else if(next.burst)text('三连点　● ● ●',360,line,31,'#63ffed')
+  const line=1206
+  if(next.len)text(({1:'短桥　按住一拍',2:'长桥　按住两拍'})[next.len]??'超长桥　按住四拍',360,line,31,'#ffc0dd')
+  else if(next.burst===1)text((next.run>3?next.run:['','','两','三'][next.run])+'连点',360,line,31,'#63ffed')
+ }
+ // Rests longer than two beats count the player back in.
+ const rest=next&&!hold&&b>=firstBeat?next.b-b:0
+ if(rest>.08&&rest<=3&&next.b-(notes[guideIndex-1]?.b??next.b)-(notes[guideIndex-1]?.len??0)>2){
+  const n=Math.ceil(rest),k=rest-n+1
+  ctx.save();ctx.globalAlpha=cl(k*3)
+  text(n,360,L.out?1040:1100,(L.out?104:58)+34*k**3,L.out?white:lime)
+  ctx.restore()
  }
 }
-// UI samples use the real renderer and results layout without starting the
-// audio clock, dispatching input, or writing a score to local storage.
-let sampleFrame
-function reviewPage(view,level=10){
- cancelAnimationFrame(sampleFrame)
- $('#levels').hidden=view!=='play'
- for(const button of document.querySelectorAll('#levels button'))button.setAttribute('aria-pressed',String(parseInt(button.textContent)===level))
- state=view
- notes=scoreNotes()
- const end=view==='end',count=end?notes.length:level
- cursor=best=combo=earned=streak=count
- score=0
- for(let i=0;i<count;i++){
-  const n=notes[i]
-  Object.assign(n,{grade:1,done:true,err:0,at:n.end,streak:i+1})
-  score+=Math.round((n.len?1500:1000)*(1+(i+1)*.01))
- }
- actStart=gates.filter(k=>k<=count).map(k=>notes[k-1].end)
- const t=count?notes[count-1].end+(notes[count]?.b-notes[count-1].b===.5?.10:.21):notes[0].s-.22
- stamp=notes[count-1]?.end??-100;msg='PERFECT'
- newRecord=end
- highScore=score
- ui()
- $('#best').textContent=end?'示例成绩　'+points(score):'界面预览'
- const gameLink=remix?'?ui=0':'?ui=0&chart=classic'
- $('#switch a').href=gameLink
- $('#go').onclick=()=>{if(view==='pause')reviewPage('play',level);else location.search=gameLink}
- $('#again').onclick=()=>reviewPage('menu')
- $('#pause').onclick=()=>reviewPage('pause',level)
- $('#settings').hidden=true
- $('#sound').hidden=true
- if(view==='pause')$('#again').textContent='回首页'
- for(const tab of document.querySelectorAll('[data-view]'))tab.setAttribute('aria-pressed',String(tab.dataset.view===view))
- frame(t,0)
- if(view==='play'&&!reducedMotion.matches){
-  // Show a complete reward with the gameplay paused on the same frame.
-  let start
-  function reward(now){
-   start??=now
-   const dt=Math.min(.62,(now-start)/1000)
-   frame(t,0,dt)
-   if(dt<.62)sampleFrame=requestAnimationFrame(reward)
-  }
-  sampleFrame=requestAnimationFrame(reward)
- }
+// Name the new scene for about a second, above the path.
+function sectionCard(i,age,still){
+ if(!(age>=0&&age<1.25)||practice>=0&&age>1.2)return
+ const t=age/1.25,slide=still?0:(1-smooth(t*5))*-90+smooth((t-.8)*5)*90
+ ctx.save();ctx.globalAlpha=cl(t*9)*cl((1-t)*6)
+ ctx.translate(360+slide,300)
+ ctx.fillStyle='#110916d0'
+ ctx.beginPath();ctx.moveTo(-160,-62);ctx.lineTo(178,-62);ctx.lineTo(160,26);ctx.lineTo(-178,26);ctx.fill()
+ ctx.fillStyle=lime;ctx.fillRect(-172,26,332,5)
+ text(sections[i].name,0,4,66,white);ctx.restore()
 }
-if(review){
- for(const button of document.querySelectorAll('#levels button'))button.onclick=()=>reviewPage('play',parseInt(button.textContent))
- document.body.classList.add('review')
- $('#switch').hidden=false
- for(const tab of document.querySelectorAll('[data-view]'))tab.onclick=()=>reviewPage(tab.dataset.view)
- reviewPage(params.get('view')==='menu'?'menu':'end')
-}else ui()
+setRange();ui()
 // Shed some 3D pixels after sustained slow frames. Keep the 2D timing
 // overlay at native resolution and never reallocate during a scored jump.
 let lastFrame=0,slowFrames=0,renderWidth=720
 function adaptResolution(ms,s){
  const gap=ms-lastFrame
  lastFrame=ms
- if(!ms||document.hidden||!(state==='menu'||state==='play'&&s<1.95)){
-  slowFrames=0;return
- }
- slowFrames=gap>36?slowFrames+1:max(0,slowFrames-1)
- if(slowFrames>=8&&renderWidth>405){
-  renderWidth=renderWidth===720?540:405
-  R.setSize(renderWidth,renderWidth*16/9,false)
-  slowFrames=0
- }
+ if(!ms||document.hidden||!(state==='menu'||state==='play'))return
+ slowFrames=gap>36&&gap<400?min(40,slowFrames+1):max(0,slowFrames-1)
+ if(slowFrames<8||renderWidth<=405)return
+ // Reallocating costs a frame. Wait for the count-in or a rest.
+ const next=notes[cursor]
+ if(state==='play'&&(holding||next&&s>next.s-.7))return
+ renderWidth=renderWidth===720?540:405
+ R.setSize(renderWidth,renderWidth*16/9,false)
+ slowFrames=0
 }
 function tick(ms){
  if(!manual&&state==='play')syncOutput()
@@ -1318,12 +1302,12 @@ function tick(ms){
  if(!manual&&(state==='play'||state==='menu'||refresh)){frame(s,ms);refresh=false}
  requestAnimationFrame(tick)
 }
-let manual=review
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),stage:sceneMix,handFX:lightFX.read(),concert:concert?showConcert.read():undefined}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+let manual=false
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(firstBeat-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
- step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
-if(!review)requestAnimationFrame(tick)
+ toSec,toBeat,step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
+requestAnimationFrame(tick)
 }
 run().catch(e=>{console.error(e);$('#go').textContent='请使用支持 WebGL 的浏览器'})
 

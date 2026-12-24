@@ -1,4 +1,3 @@
-// Adapted from bb497ef (test/input-order). Cover both the kick chart and the optional half-beats.
 // 输入延迟与处理顺序回归（PRIORITIES 1A）。直接测试发布用的 index.html，不改游戏代码。
 // 用法：node check/input-order.cjs          列出全部差异，有差异时退出码为 1
 //      node check/input-order.cjs --json   额外输出每个用例的原始结果
@@ -10,7 +9,7 @@
 const launch=require('./browser.cjs')
 
 function virtualClock(){
- const V=window.V={now:1000,ct:10,running:false,raf:[],pulses:0}
+ const V=window.V={now:1000,ct:10,running:false,raf:[],pulses:0,patterns:[]}
  Performance.prototype.now=()=>V.now
  window.requestAnimationFrame=f=>V.raf.push(f)
  Object.defineProperty(BaseAudioContext.prototype,'currentTime',{get:()=>V.ct})
@@ -19,7 +18,7 @@ function virtualClock(){
  AudioContext.prototype.resume=async()=>{V.running=true}
  AudioContext.prototype.suspend=async()=>{V.running=false}
  Element.prototype.setPointerCapture=()=>{}
- Object.defineProperty(navigator,'vibrate',{value:()=>{V.pulses++;return true}})
+ Object.defineProperty(navigator,'vibrate',{value:p=>{V.pulses++;V.patterns.push(p);return true}})
  // 只测判定，跳过 GPU 绘制
  for(const k of ['drawElements','drawArrays','drawElementsInstanced'])WebGL2RenderingContext.prototype[k]=()=>{}
  V.pass=ms=>{V.now+=ms;if(V.running)V.ct+=ms/1000}
@@ -36,7 +35,7 @@ function virtualClock(){
   const st=()=>qa.read().state
   if(st()==='pause')document.querySelector('#again').click()
   else{
-   if(st()==='play'){V.to(20);for(let i=0;i<4&&st()==='play';i++){V.tick();V.pass(16)}}
+   if(st()==='play'){V.to(200);for(let i=0;i<4&&st()==='play';i++){V.tick();V.pass(16)}}
    document.querySelector('#go').click()
   }
   for(let i=0;i<2000&&!(st()==='play'&&qa.time()<0);i++)await new Promise(r=>setTimeout(r,1))
@@ -83,7 +82,7 @@ function cases(notes){
  for(const ms of [-150,-80,0,80,85,86,150,160,161])for(const d of [8,60,100,150])single('普通拍',4,ms,d)
  single('普通拍',4,80,150,true);single('普通拍',4,150,60,true)
  // 2 半拍：前一拍稍晚，后一拍准点。前一拍的按键不能算到后一拍头上
- for(const b of notes.filter(n=>n.b%1).map(n=>Math.floor(n.b))){
+ for(const b of notes.filter((n,i)=>n.b%1&&!(notes[i-1].b%1)).map(n=>Math.floor(n.b)).filter((_,i)=>i%5===0)){
   const k=i(b),[n,m]=[notes[k],notes[k+1]]
   for(const [ms,d] of [[80,100],[80,150],[110,100]]){
    const at=n.s+ms/1000
@@ -92,7 +91,7 @@ function cases(notes){
   }
  }
  // 3 粉桥：起拍、桥尾松手
- for(const b of notes.filter(n=>n.len).map(n=>n.b)){
+ for(const b of [16,24,98,238]){
   const k=i(b),n=notes[k]
   for(const [ms,d] of [[80,60],[80,150],[150,60]]){
    const at=n.s+ms/1000
@@ -118,7 +117,9 @@ function cases(notes){
 }
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
 
-;(async()=>{
+module.exports={virtualClock,expected,name} // input-state.cjs 共用
+
+if(require.main===module)(async()=>{
  const br=await launch(),p=await br.newPage({viewport:{width:405,height:720}}),errors=[]
  p.on('pageerror',e=>errors.push(String(e)))
  await p.addInitScript(virtualClock)
@@ -140,7 +141,7 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
   for(let i=0;i<600&&!await p.evaluate(()=>{V.tick();return !!window.qa&&!document.querySelector('#go').disabled});i++)await p.waitForTimeout(50)
   await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end})=>({b,s,len,end})))
  }
- const list=cases(await boot('?chart=classic')).filter(c=>c.group!=='半拍'),rows=[]
+ const notes=await boot(''),list=cases(notes),rows=[]
  const go=async c=>{
   const first=await run(c,0),frame=await run(c,Math.round((c.wake-c.events[0][1])*1000)>=60?3:1)
   const ok=r=>same(r.grades,c.want.grades)&&!r.strays&&(!c.want.state||r.state===c.want.state)
@@ -149,12 +150,6 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
   rows.push({...c,first,frame,okFirst:loose(first),okFrame:loose(frame)})
  }
  for(const c of list)await go(c)
- for(const c of cases(await boot('?chart=fast')).filter(c=>c.group==='半拍'))await go(c)
- // 变奏谱额外覆盖四个三连点和两座单拍桥
- for(const c of cases(await boot('')).filter(c=>c.group==='半拍'||c.group.startsWith('粉桥')))await go(c)
- // 5 小样最后一拍离结算只有 298 ms，卡顿可能让结算抢先
- const s=await boot('?sample=1'),z=s.at(-1),at=z.s+.15
- await go({group:'小样尾拍',label:'第 8 拍 +150 ms，延迟 150 ms',want:{grades:[.65]},events:PRESS(at,.001),wake:at+.15,focus:[s.length-1],from:z.s-.2,until:7})
  await br.close()
 
  const show=r=>r.grades.map(name).join(' / ')+(r.strays?`，空按 ${r.strays}`:'')

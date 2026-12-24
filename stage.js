@@ -31,8 +31,8 @@ export async function goldStage(renderer,actor){
   renderer.render(scene,cam)
  }
  let tier=0
- function medal(ctx,combo,age,level){
-  tier=combo>=20?3:combo>=10?2:combo>=5?1:0
+ function medal(ctx,reached,age,level){
+  tier=reached
   if(!tier)return
   const t=Math.max(0,Math.min(1,age/.62)),pulse=Math.sin(Math.PI*t)*level
   ear.visible=true

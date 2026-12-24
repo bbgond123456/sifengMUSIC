@@ -1,37 +1,44 @@
-const launch=require('./browser.cjs'),fs=require('fs')
+// Capture a perfect run. node check/movie.cjs frames <from> <to> | audio
+const launch=require('./browser.cjs'),fs=require('fs'),[,,mode,from=0,to=116.2]=process.argv,FPS=30
 ;(async()=>{
  fs.mkdirSync('check/f',{recursive:true})
- const br=await launch()
- const p=await br.newPage({viewport:{width:720,height:1280}})
+ const br=await launch(),p=await br.newPage({viewport:{width:540,height:960}})
  p.on('pageerror',e=>console.log(e.message))
  await p.addInitScript(()=>{
- window.now=0
- window.AudioContext=class extends OfflineAudioContext{
-  constructor(){super(2,44100*17,44100);window.renderAudio=this}
-  get currentTime(){return window.now}
-  async resume(){}
- }
+  window.now=0
+  // A steady fake frame clock keeps the 3D at full resolution on slow machines.
+  let ms=0;window.requestAnimationFrame=f=>setTimeout(()=>f(ms+=16),60)
+  // OscillatorNode.start() without a time means zero in an offline context.
+  const start=OscillatorNode.prototype.start
+  OscillatorNode.prototype.start=function(t){return start.call(this,t??window.now)}
+  window.AudioContext=class extends OfflineAudioContext{
+   constructor(){super(2,44100*118,44100);window.renderAudio=this}
+   get currentTime(){return window.now}
+   async resume(){}
+  }
  })
- await launch.openGame(p)
- await p.click('#go',{timeout:30000});await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:30000})
- let notes=await p.evaluate(()=>qa.notes),events=notes.flatMap(n=>[[n.s,'down'],[n.end+.01,'up']])
- for(let i=0;i<480;i++){
- const t=i/30,todo=[];while(events.length&&events[0][0]<=t+1e-6)todo.push(events.shift())
- await p.evaluate(([todo,t])=>{for(let [s,k] of todo){window.now=s+.08;qa.seek(s);if(k=='down')qa.down('auto');else qa.release('auto')}window.now=t+.08;qa.seek(t)},[todo,t])
- await p.screenshot({path:'check/f/'+i+'.jpg',quality:94})
- if(i%90===0)console.log('frame',i)
- }
- console.log(await p.evaluate(()=>qa.read()))
- let audio=await p.evaluate(async()=>{
- let buf=await renderAudio.startRendering(),out=new Int16Array(44100*16*2)
- for(let k=0;k<2;k++){
- const v=buf.getChannelData(k)
- for(let i=0;i<44100*16;i++)out[2*i+k]=Math.round(32766*Math.max(-1,Math.min(1,v[i+Math.round(44100*.086)])))
- }
- let str='',bytes=new Uint8Array(out.buffer)
- for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192))
- return btoa(str)
+ await launch.openGame(p);await p.waitForSelector('#go:enabled',{timeout:60000})
+ await p.click('#go',{timeout:60000});await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:90000})
+ await p.evaluate(()=>{
+  window.todo=qa.notes.flatMap(n=>[[n.s,1],[n.end+.001,0],...Array.from({length:Math.max(0,n.len-1)},(_,j)=>[qa.toSec(n.b+j+1),2])]).sort((a,b)=>a[0]-b[0])
+  window.goto=t=>{while(todo.length&&todo[0][0]<=t){const [s,k]=todo.shift();window.now=s+.086;qa.step(s);if(k===1)qa.down('auto');else if(k===0)qa.release('auto')}window.now=t+.086}
  })
- fs.writeFileSync('check/sound.raw',Buffer.from(audio,'base64'))
+ if(mode==='frames'){
+  for(let i=Math.round(from*FPS);i<Math.round(to*FPS);i++){
+   await p.evaluate(t=>{goto(t);qa.seek(t)},i/FPS)
+   await p.screenshot({path:'check/f/'+i+'.jpg',quality:92})
+  }
+ }else{
+  const audio=await p.evaluate(async()=>{
+   goto(116.3);console.log(qa.read().score)
+   const buf=await renderAudio.startRendering(),n=Math.round(44100*116.2),out=new Float32Array(n*2)
+   for(let k=0;k<2;k++){const v=buf.getChannelData(k);for(let i=0;i<n;i++)out[2*i+k]=v[i+Math.round(44100*.086)]}
+   let str='';const bytes=new Uint8Array(out.buffer)
+   for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192))
+   return btoa(str)
+  })
+  fs.writeFileSync('check/sound.f32',Buffer.from(audio,'base64'))
+ }
+ console.log(await p.evaluate(()=>JSON.stringify(qa.read())))
  await br.close()
 })().catch(e=>{console.log(e.message);process.exit(1)})

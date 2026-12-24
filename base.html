@@ -8,9 +8,7 @@ img,canvas,#shade{position:absolute;inset:0;width:100%;height:100%;pointer-event
 img{object-fit:cover;transform-origin:52% 22%}
 #stage{position:absolute;inset:0;pointer-events:none;transform-origin:45% 66%}
 #vibrate{margin:0 0 4cqw;width:100%;color:#ffdf91}
-#beams{position:absolute;inset:-12%;pointer-events:none;opacity:0;transform-origin:50% 80%;background:conic-gradient(from -45deg at 50% 80%,transparent 0deg,#ffbc5045 8deg,transparent 11deg 18deg,#ffda7277 20deg,transparent 27deg 63deg,#ffda7277 70deg,transparent 72deg 79deg,#ffbc5045 82deg,transparent 90deg);mix-blend-mode:screen}
 #shade{background:radial-gradient(ellipse 31% 34% at 37% 54%,#16081080,transparent),linear-gradient(#1204089c,transparent 20%,#2006131f 45%,#1608144f 80%,#17061199)}
-.studio #shade{background:linear-gradient(#100510cd,transparent 26%,#17051433 65%,#100410a8),radial-gradient(ellipse 48% 33% at 39% 48%,#160817af,transparent),linear-gradient(90deg,#1c061746,transparent 24% 76%,#1c061746)}
 @font-face{font-family:Poster;src:url(TITLEFONT) format("opentype");font-weight:700;font-display:swap}
 :root{--yellow:#ffe041;--pink:#ff538c;--paper:#fff8e4;--ink:#110916}
 [hidden]{display:none!important}
@@ -30,7 +28,7 @@ nav svg{width:5cqw;height:5cqw;stroke:currentColor;stroke-width:2;fill:none;stro
 #pause{margin-left:auto}
 #theatre{display:none;position:absolute;inset:0;overflow:hidden;background:linear-gradient(#0c0712c4,#1802082b 34%,transparent 55%,#120711 77%,#110916)}
 :is(.menu,.end) #theatre{display:block}
-:is(.menu,.end) :is(#beams,#shade){display:none}
+:is(.menu,.end) #shade{display:none}
 :is(.menu,.end) #sky{transform:scale(1.17) translateY(9%)!important;filter:saturate(1.32) brightness(.83)!important;transform-origin:50% 50%}
 #halo{position:absolute;top:37cqw;left:10%;width:80%;aspect-ratio:1;border-radius:50%;background:
  linear-gradient(180deg,#ffea54,#ff8f25 50%,#fa255b 93%);box-shadow:0 0 12cqw #ff6617ad;
@@ -63,8 +61,13 @@ h2,#subtitle{margin:3cqw auto 0;background:var(--ink);color:var(--yellow);width:
 #guide .triple{background:#63ffed;box-shadow:-2.6cqw 0 #63ffed,2.6cqw 0 #63ffed;scale:.68;margin:0 3cqw 0 1.3cqw}
 #guide .long{width:5cqw;background:var(--pink);border-radius:3cqw}
 #mode{display:flex;gap:2.8cqw;align-items:center;justify-content:center;margin-top:1.3cqw}
-#mode a{color:#beb3c6;padding:.35cqw 2cqw;border-bottom:.5cqw solid transparent}
-#mode [aria-current]{color:var(--yellow);border-color:currentColor}
+#mode button{color:#beb3c6;padding:1.5cqw 3.4cqw;border-bottom:.5cqw solid transparent}
+#mode [aria-pressed=true],#mode [data-practice]{color:var(--yellow)}
+#mode [aria-pressed=true]{border-color:currentColor}
+#mode [data-practice]{border:1px solid #ffe04180;border-radius:5cqw;margin-left:2cqw}
+#parts{position:absolute;bottom:40cqw;left:7%;right:7%;display:grid;grid-template-columns:repeat(3,1fr);gap:2cqw;padding:4.4cqw;background:#130d1dfa;border-top:.8cqw solid var(--yellow);box-shadow:0 2cqw 8cqw #10071c;z-index:2}
+#parts b{grid-column:1/-1;font-size:3.8cqw}
+#parts button{padding:3cqw 0;border:1px solid #ffffff3a;font-size:3.8cqw}
 #go{position:relative;transform:skew(-10deg);color:var(--ink);background:var(--yellow);width:84%;padding:0;height:14.2cqw;margin-top:3cqw;box-shadow:-1cqw 1cqw #ff4646;font:700 5.7cqw Poster,sans-serif;letter-spacing:.07em}
 #go:before,#go:after{content:"";position:absolute;top:0;height:100%;width:9%;background:repeating-linear-gradient(90deg,#160916 0 .8cqw,transparent .8cqw 2.2cqw)}
 #go:before{left:1%}#go:after{right:1%}
@@ -100,7 +103,7 @@ input{display:block;width:100%;touch-action:auto;accent-color:var(--yellow);marg
 #stats div:nth-child(5) strong{color:#63ffed}
 #stats div:nth-child(6) strong{color:var(--pink)}
 #detail{font-size:3.2cqw;margin-top:1cqw}
-#chart{position:absolute;top:63cqw;width:87%;background:#150e1efc;padding:3cqw;box-shadow:0 1cqw 6cqw #0a0410cc;border-top:.65cqw solid var(--yellow)}
+#chart{position:absolute;top:56cqw;width:87%;background:#150e1efc;padding:3cqw;box-shadow:0 1cqw 6cqw #0a0410cc;border-top:.65cqw solid var(--yellow)}
 #chart header{display:flex;justify-content:space-between}
 #graph{display:flex;gap:1.6cqw;margin-top:2.5cqw}
 #graph small{display:flex;flex-direction:column;justify-content:space-between;color:#dec4b6;font-size:2.8cqw}
@@ -111,17 +114,15 @@ input{display:block;width:100%;touch-action:auto;accent-color:var(--yellow);marg
 #plot i.miss:before,#plot i.miss:after{content:"";position:absolute;inset:36% -14%;background:#ff8897;transform:rotate(45deg)}
 #plot i.miss:after{transform:rotate(-45deg)}
 #plot{height:24cqw}
+#plot.long i{width:.62cqw;height:1.5cqw;border-radius:.3cqw;margin:0 -.12cqw}
+#plot.long i.miss:before,#plot.long i.miss:after{inset:22% -40%}
+#acts{display:flex;gap:1.4cqw;margin-top:3cqw}
+#acts div{flex:1;height:13.5cqw;display:flex;flex-direction:column;justify-content:flex-end;font-size:2.7cqw;color:#dec4b6}
+#acts i{display:block;background:#ffce6899}
+#acts i.full{background:var(--yellow)}
+#acts span{line-height:1.8}
 #advice{display:flex;align-items:center;justify-content:center;min-height:4.6cqw;font:3.15cqw Arial,sans-serif;color:#d2bccc}
 #apply{padding:.3cqw 1.6cqw}
-#levels{position:fixed;bottom:calc(52px + .35dvh);display:flex;gap:6px}
-#levels button{font:bold 13px system-ui;background:#190809e8;padding:5px 12px}
-#levels button[aria-pressed=true]{color:#311a08;background:var(--yellow)}
-#switch{position:fixed;bottom:0;left:0;right:0;height:52px;display:flex;align-items:center;justify-content:center;gap:4px;background:#110916;border-top:1px solid #92674a66}
-#switch button,#switch a{padding:8px 12px;font:14px system-ui;color:#fff8e4;text-decoration:none;border:none;background:none}
-#switch button[aria-pressed=true]{color:#261104;background:var(--yellow)}
-#switch a{border-left:1px solid #ab835b6b}
-body.review{height:calc(100dvh - 52px)}
-.review main{width:min(100vw,calc(56.25dvh - 29.25px))}
 @media(prefers-reduced-motion:no-preference){
  .end hgroup{animation:stamp .44s cubic-bezier(.19,.85,.23,1.12)}
  .end #stats{animation:rise .41s .12s both}
@@ -131,17 +132,16 @@ body.review{height:calc(100dvh - 52px)}
 </style>
 <!-- FONTLICENSE -->
 <div id="outer"></div><main class="menu">
-<div id="stage"><img src="PLATE0" id="sky" alt=""><div id="shade"></div><div id="beams"></div><div id="theatre"><i id="halo"></i><i id="orbit"></i><div id="platter"></div></div><canvas id="gl"></canvas><canvas id="fx" width="720" height="1280"></canvas></div>
+<div id="stage"><img src="PLATE0" id="sky" alt=""><div id="shade"></div><div id="theatre"><i id="halo"></i><i id="orbit"></i><div id="platter"></div></div><canvas id="gl"></canvas><canvas id="fx" width="720" height="1280"></canvas></div>
 <div id="resume" hidden><b id="beats"></b><div id="cue"></div></div>
 <section><hgroup><h1>司凤升天</h1><span id="subtitle" hidden></span><h2>I REALLY</h2></hgroup><div id="info"></div><div id="results" hidden>
  <div id="stats"></div>
  <button id="detail" aria-controls="chart" aria-expanded="false">击打时机 ⌃</button><div id="chart" hidden><header>击打时机<span id="trend"></span></header>
-  <div id="graph"><small>晚<span>早</span></small><div id="plot" role="img" aria-label="按谱面顺序排列，上方偏晚，下方偏早，红叉为未命中"></div></div>
+  <div id="graph"><small>晚<span>早</span></small><div id="plot" role="img" aria-label="按谱面顺序排列，上方偏晚，下方偏早，红叉为未命中"></div></div><div id="acts" aria-label="各段准确率"></div>
  </div>
  <div id="advice"><span id="tip" aria-live="polite"></span><button id="apply" hidden>应用</button></div>
-</div><button id="go" disabled>加载舞台…</button><button id="again" hidden>重新开始</button><div id="best"></div></section>
+</div><div id="parts" hidden></div><button id="go" disabled>加载舞台…</button><button id="again" hidden>重新开始</button><div id="best"></div></section>
 <nav><div id="logo">SI<span>FENG</span></div><button id="settings" aria-label="调节" aria-controls="panel"><svg viewBox="0 0 24 24"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg></button>
 <button id="sound" aria-label="静音" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="on" d="M16 8q4 4 0 8M19 5q7 7 0 14"/><path class="off" d="M16 10l5 5m0-5-5 5"/></svg></button>
 <button id="pause" aria-label="暂停" hidden><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg></button></nav><div id="panel" hidden><button id="vibrate"></button></div>
-</main><div id="levels" hidden aria-label="连击预览"><button>0 连</button><button>5 连</button><button>10 连</button><button>20 连</button></div><div id="switch" hidden aria-label="界面预览">
-<button data-view="menu">首页</button><button data-view="play">连击</button><button data-view="pause">暂停</button><button data-view="end">结算</button><a href="?">试玩 ↗</a></div><script>/*APP*/</script></html>
+</main><script>/*APP*/</script></html>
