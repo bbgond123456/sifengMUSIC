@@ -26,6 +26,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   await p.evaluate(([todo,t])=>{for(let [s,k] of todo){qa.step(s);if(k=='down')qa.down('auto');else qa.release('auto')}qa.seek(t)},[todo,t])}
  for(const [j,t] of [1.3,2.5,2.64,notes[0].s,2.765,2.98,3.13,notes[1].s,3.46,3.88,4.38,5.7,7.95,8.29,8.62,9.18,9.31,11.24,13.11,15.74,16.05].entries()){
   if(j===15)await run(8.802) // middle kick of the first bridge
+  if(j===19)await run(14.43) // sample the second bridge before advancing to its tail
   if(j===18){
    for(const fastTime of [11.40,11.55,12.64,12.81,12.97]){
     await run(fastTime);await shot('fast-'+fastTime)
@@ -58,8 +59,8 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  assert.match(await p.textContent('#best'),/新纪录/)
  const pulses=await p.evaluate(()=>window.pulses)
  assert.deepEqual(pulses[0],[36,20,18])
- assert.ok(pulses.includes(26)&&pulses.includes(17)&&pulses.includes(13))
- assert.equal(pulses.filter(p=>Array.isArray(p)&&p[0]===42).length,2)
+ assert.ok(pulses.includes(26)&&pulses.includes(17)&&pulses.filter(p=>p===19).length===2)
+ assert.deepEqual(pulses.filter(p=>Array.isArray(p)&&p[0]!==36),[[24,16,30],[42,22,29],[24,16,30],[42,22,29]])
  assert.equal((await read()).state,'end')
  await p.tap('#go');await p.waitForFunction(()=>qa.read().state==='play')
  await p.evaluate(()=>qa.seek(qa.notes[0].s))
@@ -222,11 +223,12 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  }
  const edges=await p.evaluate(()=>{
   const ctx=document.querySelector('#fx').getContext('2d')
-  let xs=[],edge
+  let xs=[],edge,segments
   const {moveTo,lineTo,stroke}=ctx
   ctx.moveTo=function(x,y){xs=[x];moveTo.call(this,x,y)}
   ctx.lineTo=function(x,y){xs.push(x);lineTo.call(this,x,y)}
   ctx.stroke=function(){
+   if(this.getLineDash().length)segments=this.strokeStyle
    if(this.strokeStyle==='#fffdf0'&&xs.length>20)
     edge=Math.min(Math.min(...xs),720-Math.max(...xs))-this.lineWidth/2
    stroke.call(this)
@@ -236,9 +238,9 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
    qa.step(n.s);qa.down('a')
    if(n.len||n.b===8||n.b===18){
     for(const dt of n.len?[0,.15,.29,.48,.8]:[0]){
-     edge=null
+     segments=edge=null
      qa.seek(n.s+dt)
-     samples.push({beat:n.b,dt,edge})
+     samples.push({beat:n.b,dt,edge,segments})
     }
    }
    qa.step(n.end+.01);qa.release('a')
@@ -248,6 +250,9 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  })
  console.log('Stage cue margins at 720 px',edges)
  assert.equal(edges.length,12)
+ for(const {beat,dt,segments} of edges){
+  assert.equal(segments,beat===12||beat===24?(dt===.8?'#ffdd67':'#ff75bc'):null)
+ }
  assert.ok(edges.every(s=>s.edge>=720*.04))
  assert.equal((await read()).score,28180)
  assert.equal((await read()).combo,24)

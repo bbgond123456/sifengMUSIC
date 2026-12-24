@@ -115,6 +115,8 @@ function soundBank(){
  make('hat',.09,(t,h)=>h*.7*env(t,63)+.55*sine(1620,t)*env(t,93))
  make('ding',.33,(t,h)=>.4*(sine(1760,t)+.38*sine(2640,t))*env(t,12)+.3*h*env(t,35))
  make('miss',.15,(t,h)=>.47*Math.sin(440*t+14*(1-env(t,35)))*env(t,22)+.2*h*env(t,36))
+ // A short upper-register snap on the two ends, with no second bass hit.
+ make('snap',.11,(t,h)=>.44*h*env(t,70)+(.65*sine(780,t)+.3*sine(2340,t))*env(t,39))
  make('tick',.09,(t,h)=>.5*sine(920,t)*env(t,56)+.2*h*env(t,80))
 }
 function play(name,level=1,pitch=1,when=ac.currentTime,out=drums){
@@ -182,17 +184,28 @@ function punch(n,input,release=false){
  // replay its bass transient late, particularly after a stalled frame.
  const now=ac.currentTime,at=Math.max(now,origin+due)
  if(now-origin-due<.145){
+  if(n.len&&perfect)play('snap',release?.42:.29,release?1.32:.92,at)
   const bright=release||[5,10,20].includes(combo)&&!n.len
   play('ding',bright?.45:perfect?.29:.18,bright?1.32:perfect?1:.78,at)
  }
  sendContact(event,input)
 }
+// The web vibration API accepts durations, not motor amplitude. Leave
+// headroom between ordinary steps, a downbeat, bridge pickup and release.
+function contactPulse(e){
+ if(e.departed)return 10
+ if(!e.perfect)return e.release?[24,18,13]:16
+ if(e.release)return [42,22,29]
+ if(e.bridge)return [24,16,30]
+ if(e.beat%1)return 17
+ return e.accent?[36,20,18]:26
+}
 function sendContact(e,sec){
  if(e.sent||sec<e.s)return
  e.sent=true
  if(sec-e.s>=e.life)return
- vibrate(e.release?[42,26,34]:e.accent?[36,20,18]:e.beat%1?17:26)
- recoil(e.strength)
+ vibrate(contactPulse(e))
+ recoil(e.strength*(e.release?1.17:e.accent?1:.72))
 }
 const contactAt=sec=>bursts.findLast(e=>e.s<=sec)
 
@@ -314,7 +327,7 @@ function advance(s,cutoff=s){
    if(s>=n.end&&cutoff>=n.end-releaseWindow)judge(n,n.q,n.end)
    else {
     if(s>=n.roll){
-     if(s<n.roll+.1)vibrate(13)
+     if(s<n.roll+.1){vibrate(19);recoil(.38)}
      n.roll=Infinity
     }
     break
@@ -491,7 +504,35 @@ const path=(w,offset=0,h=0,profile=null)=>q=>{
 }
 const cable=strip(basic(0xb66a26),192),filament=strip(basic(0xffce60),192)
 const bridge=strip(basic(0xb22861)),pastBridge=strip(basic(0x561c3a))
-const rails=[strip(pinkRim),strip(pinkRim)],bridgeLight=strip(basic(0xffaccc),12),bars=[]
+const rails=[strip(pinkRim),strip(pinkRim)],bars=[]
+// A pair of travelling highlights on the actual curved deck. The local
+// radius and angle stay attached to it through the camera turn and flex.
+const flow=new T.ShaderMaterial({
+ transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+ uniforms:{phase:{value:0},level:{value:0},ready:{value:0},thump:{value:0}},
+ vertexShader:`
+  varying vec2 deck;
+  void main(){
+   deck=position.xz;
+   gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+  }`,
+ fragmentShader:`
+  varying vec2 deck;
+  uniform float phase,level,ready,thump;
+  void main(){
+   float q=max(0.,(atan(deck.x,deck.y)+.26)/.84);
+   float across=abs(length(deck)-1.98);
+   float lane=exp(-36.*abs(across-.41));
+   float crest=fract(phase-1.35*q+.28*across);
+   float pulse=smoothstep(.64,.98,crest)*(1.-smoothstep(.98,1.,crest));
+   float foot=exp(-6.*q)*(1.+thump);
+   float wave=exp(-12.*abs(q-.09-.18*thump));
+   vec3 tint=mix(vec3(1.,.26,.48),vec3(1.,.74,.15),ready);
+   vec3 color=tint*(.23+foot+.48*pulse)+vec3(1.,.89,.59)*(lane*(.45+1.5*pulse)+wave);
+   gl_FragColor=vec4(color,level*(1.-smoothstep(.46,.51,across)));
+  }`
+})
+const bridgeLight=strip(flow,48)
 const passedBar=basic(0x75304b),aheadBar=basic(studio?0xf574a7:0xffb0c7)
 for(let i=0;i<16;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
 // Sample the actual wrist and toe paths from Ballet. Cache only rig-space
@@ -750,25 +791,33 @@ function impact(s,cycle){
   ctx.restore()
   continue
  }
- if(studio){
-  // Short glints escape past the rim, leaving the heel visible.
-  const size=pads.find(o=>o.n.b===p.beat).p.scale.x
-  ctx.shadowColor=c;ctx.shadowBlur=6
-  for(let j=0;j<(big?16:8);j++){
-   const a=j*2.4,r=size*(.66+.66*h*amp)
-   if(abs(cos(a))<.42)continue
-   const [sx,sy]=screen(V(v.x+cos(a)*r,v.y+.04+4*k*(1-k)*(.15+.09*(j%4)),v.z+sin(a)*r))
-   ctx.save();ctx.translate(sx,sy);ctx.rotate(a+3*k)
-   ctx.fillStyle=j%3?c:white;ctx.fillRect(-5,-2,13*(1-k),4);ctx.restore()
+ // A delayed fan of sharp glints erupts at the rim. Keep its centre
+ // open for the shoe, and use the actual radius on half-beat records.
+ const size=pads.find(o=>o.n.b===p.beat).p.scale.x
+ if(!reducedMotion.matches&&flash>0){
+  const t=cl((k-.055)/.88),rush=1-(1-t)**3
+  const count=p.release?26:big?20:12
+  ctx.save();ctx.globalAlpha*=min(1,t*14)*flash*1.7
+  ctx.shadowBlur=7;ctx.shadowColor=c
+  for(let j=0;j<count;j++){
+   const a=j*2.4,r=size*(.56+(.38+.14*(j%5))*rush*amp)
+   if(abs(cos(a))<.36)continue
+   const [sx,sy]=screen(V(v.x+cos(a)*r,v.y+.04+4*t*(1-t)*(.14+.1*(j%4))*amp,v.z+sin(a)*r))
+   const w=(j%3?12:29)*(1-t)*size
+   ctx.save();ctx.translate(sx,sy);ctx.rotate(Math.atan2(sy-y,sx-x))
+   ctx.fillStyle=j%3?c:white
+   ctx.beginPath();ctx.moveTo(-w,0);ctx.lineTo(0,-3);ctx.lineTo(w*.52,0);ctx.lineTo(0,3);ctx.fill()
+   ctx.restore()
   }
   ctx.restore()
-  continue
  }
+ if(studio){ctx.restore();continue}
  if(p.release){
-  ellipse(x,y,67+h*388,'#ff83c3',16*(1-k),.56)
-  ellipse(x,y,70+h*280,white,5*(1-k),.63)
+  ctx.save();ctx.globalAlpha*=flash
+  ctx.beginPath();discPath(v,.72+.92*h);ctx.strokeStyle=lime;ctx.lineWidth=10*(1-k);ctx.stroke()
+  ctx.restore()
  }
- drawGlow(x,y,230*amp,c,.94,.6);drawGlow(x,y,163*amp,'#fffedd',cl(1-3*k),.47)
+ drawGlow(x,y,185*amp,c,.85,.52);drawGlow(x,y,163*amp,'#fffedd',cl(1-3*k),.47)
  ctx.shadowBlur=11;ctx.shadowColor=c
  // The outer wave travels farther on the downbeat. The short white core
  // and the delayed spray leave the next target visible.
@@ -780,11 +829,7 @@ function impact(s,cycle){
  ctx.restore()
  ctx.beginPath();discPath(v,.56+h*.72*amp)
  ctx.strokeStyle=c;ctx.lineWidth=10*(1-k);ctx.stroke()
- for(let j=0;j<(big?38:23);j++){
-  const a=j*2.4,r=(74+(j%6)*29)*(1-(1-k)**3)*amp
-  ctx.save();ctx.translate(x+cos(a)*r,y+sin(a)*r*.39-(j%7*21+37)*4*k*(1-k));ctx.rotate(a+4*k)
-  ctx.fillStyle=j%3?white:c;ctx.fillRect(-4,-2,8+(j%4+1)*6*(1-k),3+(j%3)*2);ctx.restore()
- }
+
  ctx.restore()
  }
 }
@@ -852,6 +897,11 @@ function frame(sec,ms){
  const hit=act?cl(1-age/min(.205,act.life)):0,pain=cl(1-(sec-fxAt)/.29)
  const power=act?.departed?0:hit**2*flash*(act?.strength||0)*1.25
  const charge=hold?cl((sec-holding.s)/(holding.end-holding.s)):0
+ // Keep a successful early release lit until the scheduled tail hit.
+ const sustainNote=holding||notes.find(n=>n.len&&n.grade&&sec>=n.s&&sec<n.end)
+ const sliding=!!sustainNote&&sec>=sustainNote.s&&sec<sustainNote.end
+ const midAge=sliding?sec-toSec(sustainNote.b+1):-1
+ const mid=midAge>=0?Math.exp(-16*midAge):0
  const energy=menu||combo<10?0:combo>=20?1:.55
  const m=motion(dance,cycle),landing=loc(0)
  if(menu){m.pos.set(-.24,.21+.08*sin(now*2),2.08);m.pose=6.75;m.angle=.05+.23*sin(now*1.65)}
@@ -859,7 +909,9 @@ function frame(sec,ms){
  // Aim through the landing area. Keep impact zoom small, particularly
  // for the two adjacent half-beats, so the next disc stays in view.
  const follow=menu||reducedMotion.matches?0:m.jump
- const kick=haptics&&!reducedMotion.matches?power:0
+ const kick=haptics&&!reducedMotion.matches?power+.23*mid:0
+ // One short counterstroke on the rebound, independent of frame rate.
+ const rebound=kick&&age<.15?sin(TAU*age/.096)*Math.exp(-19*age)*kick:0
  // Ease toward the outside of the turn and keep the next disc to the
  // right. Never rotate the camera with the dancer's pirouette.
  const drift=menu||reducedMotion.matches?0:sin(.5*cycle-.4)
@@ -879,7 +931,7 @@ function frame(sec,ms){
  }
  cam.lookAt(aim)
  cam.rotateZ(.009*drift+kick*.012)
- cam.setViewOffset(720,1280,yaw?-24:0,menu?49:61+kick*9,720,1280);cam.updateMatrixWorld()
+ cam.setViewOffset(720,1280,yaw?-24:0,menu?49:61+kick*9+rebound*13,720,1280);cam.updateMatrixWorld()
  // Small sideways check on a miss. Ease back before the next contact.
  const slip=cl((sec-missAt)/.205)
  const wobble=menu||reducedMotion.matches?0:sin(TAU*slip)*(1-slip)**2
@@ -932,7 +984,11 @@ function frame(sec,ms){
  pastBridge(left,min(0,right),path(.52,0,-.047,profile))
  bridge(front,right,path(.52,0,-.047,profile))
  rails[0](front,right,path(.027,-.52,0,profile));rails[1](front,right,path(.027,.52,0,profile))
- bridgeLight(front,hold?min(right,front+.16):front,path(.47,0,-.036,profile))
+ flow.uniforms.phase.value=reducedMotion.matches?0:2*(b-floor(b))
+ flow.uniforms.level.value=sliding?flash*(.88+.32*mid):0
+ flow.uniforms.thump.value=reducedMotion.matches?0:mid
+ flow.uniforms.ready.value=sliding&&canRelease(sustainNote,sec)?1:0
+ bridgeLight(front,sliding?right:front,path(.51,0,-.034,profile))
  bars.forEach((o,i)=>{
   o.visible=!!bridgeNote
   if(!o.visible)return
@@ -957,7 +1013,7 @@ function frame(sec,ms){
  ctx.clearRect(0,0,720,1280)
  if(menu||end)return
  if(!studio&&power>.001){
-  let g=ctx.createRadialGradient(360,715,250,360,715,772);g.addColorStop(0,'#ffdf4200');g.addColorStop(1,'#ffba30');ctx.globalAlpha=power*.54;ctx.fillStyle=g;ctx.fillRect(0,0,720,1280);ctx.globalAlpha=1
+  let g=ctx.createRadialGradient(360,715,250,360,715,772);g.addColorStop(0,'#ffdf4200');g.addColorStop(1,'#ffba30');ctx.globalAlpha=power*.32;ctx.fillStyle=g;ctx.fillRect(0,0,720,1280);ctx.globalAlpha=1
  }
  if(pain){ctx.fillStyle='rgba(255,25,50,'+.21*pain*flash+')';ctx.fillRect(0,0,720,1280)}
  // Keep the upcoming vinyl legible through the previous impact,
@@ -981,6 +1037,23 @@ function frame(sec,ms){
  }
  // Keep the release cue at the supporting foot. Use the same threshold
  // as input handling so a displayed release is always accepted.
+ if(sliding){
+  const [x,y]=screen(landing)
+  const ready=canRelease(sustainNote,sec)
+  if(mid>.01&&!reducedMotion.matches){
+   ctx.save();ctx.globalAlpha=mid*flash
+   ellipse(x,y,84+94*(1-mid),white,6,.42)
+   drawGlow(x,y,155,pink,.65,.4);ctx.restore()
+  }
+  // Segments light up at the actual release threshold. Keep the target
+  // ring continuous so the closing distance stays easy to judge.
+  const tail=pads.find(o=>o.n.b===sustainNote.b+sustainNote.len).p
+  ctx.save();ctx.globalAlpha=ready?.94:.63
+  ctx.lineWidth=ready?7:5;ctx.strokeStyle=ready?lime:pink
+  ctx.setLineDash([16,11]);ctx.beginPath()
+  discPath(tail.position,.58*tail.scale.x);ctx.stroke()
+  ctx.restore()
+ }
  if(hold&&sec>=holding.s){
   const [x,y]=screen(landing),ready=canRelease(holding,sec)
   const progress=cl((sec-holding.s)/(holding.end-releaseWindow-holding.s))
