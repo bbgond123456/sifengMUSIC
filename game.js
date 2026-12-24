@@ -483,10 +483,15 @@ const pads=layout.map((n,i)=>{
  return {p,n,band,scale:small?.62:1}
 })
 // Modular bridge: the top, lit edges and grooves all follow the same spline.
-function strip(mat,N=96){
+function strip(mat,N=96,withUV=false){
  const geo=new T.BufferGeometry(),pos=new T.BufferAttribute(new Float32Array((N+1)*6),3),ix=[]
  for(let i=0;i<2*N;i+=2)ix.push(i,i+1,i+2,i+2,i+1,i+3)
- geo.setAttribute('position',pos);geo.setIndex(ix);mat.side=T.DoubleSide
+ geo.setAttribute('position',pos);geo.setIndex(ix)
+ if(withUV){
+  const uv=[]
+  for(let i=0;i<=N;i++)uv.push(i/N,0,i/N,1)
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+ };mat.side=T.DoubleSide
  const m=mesh(board,geo,mat);m.frustumCulled=false
  return (start,end,fn)=>{
   m.visible=end>start;if(!m.visible)return
@@ -539,8 +544,33 @@ for(let i=0;i<16;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),ahead
 // points, never screen positions, so pause, seek and camera turns are safe.
 const trailSteps=16,jointFrames=[]
 const ribbons=['HandL','HandR','ToeL','ToeR'].map((name,i)=>{
- const mat=basic(i<2?0xffd460:0xffefae,{transparent:true,depthWrite:false})
- return {bone:g.scene.getObjectByName(name),mat,draw:strip(mat,trailSteps),
+ // One tapered strip per joint. The hot filament and its softer fringe
+ // share a draw call, with a longer falloff on the wrists.
+ const mat=new T.ShaderMaterial({
+  transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+  uniforms:{gain:{value:0},heel:{value:i<2?0:1}},
+  vertexShader:`
+   varying vec2 along;
+   void main(){
+    along=uv;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+   }`,
+  fragmentShader:`
+   varying vec2 along;
+   uniform float gain,heel;
+   void main(){
+    float t=along.x;
+    float y=abs(along.y*2.-1.);
+    float core=1.-smoothstep(.08,.29,y);
+    float fringe=(1.-y)*(1.-y);
+    float tail=1.-smoothstep(.06,.99,t);
+    vec3 gold=mix(vec3(1.,.54,.09),vec3(1.,.83,.46),heel);
+    vec3 color=mix(gold,vec3(1.,.98,.84),core*(1.-t));
+    float light=(.74*core+.48*fringe)*tail*(1.-heel*.38*t);
+    gl_FragColor=vec4(color,gain*light);
+   }`
+ })
+ return {bone:g.scene.getObjectByName(name),mat,draw:strip(mat,trailSteps,true),
   path:Array.from({length:trailSteps+1},()=>V())}
 })
 function jointsAt(f,inverse){
@@ -579,10 +609,10 @@ function traceLimbs(dance,cycle,sec,m,energy){
  ribbons.forEach(({path,mat,draw},i)=>{
   const length=path[0].distanceTo(path[6])+path[6].distanceTo(path[trailSteps])
   const gain=smooth(length/.85)*smooth(dance/.32)*(.5+.5*flash)
-  mat.opacity=gain*(i<2?.89:.71)
+  mat.uniforms.gain.value=gain*(i<2?.97:.76)
   draw(0,gain>.02?1:0,(q,t)=>{
    const j=Math.round(t*trailSteps),v=path[j]
-   const width=(i<2?.033:.023)*(1+.22*energy)*(1-t)**.7
+   const width=(i<2?.087:.061)*(1+.19*energy)*(1-t)**.44
    normal.subVectors(path[min(trailSteps,j+1)],path[max(0,j-1)]).cross(eye).normalize().multiplyScalar(width)
    // Slide older samples down the view ray without changing the projected
    // curve. This lets the face occlude the ribbon as the hands open.
@@ -662,16 +692,14 @@ function softShadow(){
  return new T.CanvasTexture(canvas)
 }
 const shadow=mesh(S,new T.CircleGeometry(.37,32),basic(0x100512,{transparent:true,opacity:.68}));shadow.rotation.x=-PI/2
-if(studio){
- shadow.material.map=softShadow()
- shadow.scale.set(1.46,1.04,1)
-}
+shadow.material.map=softShadow()
+shadow.scale.set(1.46,1.04,1)
 // Depth-tested light moves along the surface of the vinyl. The shoe and
 // body naturally occlude the wave, even during a turn or a bridge release.
 function makePulse(){
  const mat=new T.ShaderMaterial({
   transparent:true,depthWrite:false,
-  uniforms:{phase:{value:0},gain:{value:1},tint:{value:new T.Color()}},
+  uniforms:{phase:{value:0},gain:{value:1},reach:{value:0},release:{value:0},tint:{value:new T.Color()}},
   vertexShader:`
    varying vec2 pt;
    void main(){
@@ -680,38 +708,48 @@ function makePulse(){
    }`,
   fragmentShader:`
    varying vec2 pt;
-   uniform float phase, gain;
+   uniform float phase, gain, reach, release;
    uniform vec3 tint;
    void main(){
     float r=length(pt);
+    // Strike, travelling wave, then a delayed echo on the record rim.
     float t=1.-pow(1.-phase,3.);
     float edge=r-.68;
-    float x=edge-.62*t;
-    float core=1.-smoothstep(.008,.035+phase*.018,abs(x));
-    float glow=exp(-9.*abs(x))*.76 + exp(-11.*abs(edge))*.65;
-    float glint=pow(abs(pt.x)/max(r,.001),6.);
-    float echo=1.-smoothstep(.009,.029,abs(edge-.39*t));
-    float afterglow=(1.-smoothstep(.36,.68,r))*.7;
-    float light=glow+core*(.82+.5*glint)+echo*.72+afterglow;
-    gl_FragColor=vec4(tint + vec3(.65,.64,.60)*core, min(1.,light*gain*(1.-phase)*(1.-phase)));
+    float x=edge-reach*t;
+    float core=1.-smoothstep(.009,.033+phase*.012,abs(x));
+    float rim=exp(-40.*abs(edge));
+    float echo=1.-smoothstep(.004,.018,abs(edge-.58*reach*smoothstep(.08,.73,phase)));
+    float strike=(1.-smoothstep(.035,.31,phase))*(1.-smoothstep(.14,.61,r));
+    float fade=1.-smoothstep(.08,.86,phase);
+    float light=fade*(core+.42*exp(-13.*abs(x))+.6*echo)+strike+.78*rim*(1.-phase);
+    // Short radial ticks launch on strong hits and turn gold on release.
+    float a=atan(pt.y,pt.x);
+    float ticks=smoothstep(.88,.99,cos(32.*a));
+    float rays=ticks*smoothstep(.01,.06,edge)*(1.-smoothstep(.09,.24,edge));
+    rays*=smoothstep(.45,.8,reach)*(1.-smoothstep(.08,.48,phase));
+    vec3 shade=mix(tint,vec3(1.,.71,.16),release*smoothstep(.03,.22,phase));
+    vec3 color=mix(shade,vec3(1.,.97,.8),min(1.,strike+.78*core+.8*rays));
+    gl_FragColor=vec4(color,clamp((light+rays)*gain,0.,1.));
    }`
  })
  const m=mesh(S,new T.PlaneGeometry(3.6,3.6),mat)
  m.rotation.x=-PI/2
  return m
 }
-const pulseMesh=studio?makePulse():null
+const pulseMesh=makePulse()
 function lightContact(act,sec){
  const age=act?sec-act.s:Infinity
- pulseMesh.visible=!!act&&!act.departed&&age<act.life
+ pulseMesh.visible=flash>0&&!!act&&!act.departed&&age>=0&&age<act.life
  if(!pulseMesh.visible)return
  const pad=pads.find(o=>o.n.b===act.beat)
  const u=pulseMesh.material.uniforms
  u.phase.value=age/act.life
- u.gain.value=(.55+.8*flash)*act.strength
+ u.gain.value=flash*(studio?1.52:1.93)*act.strength
+ u.reach.value=reducedMotion.matches?0:act.release?.94:act.accent?.79:.51
+ u.release.value=act.release?1:0
  u.tint.value.set(act.bridge?0xff65aa:0xffbb36)
  pulseMesh.position.copy(pad.p.position)
- pulseMesh.position.y+=.031
+ pulseMesh.position.y+=.015
  pulseMesh.scale.setScalar(pad.p.scale.x)
 }
 const shards=add(S,new T.InstancedMesh(new T.OctahedronGeometry(.055),gold,96)),dummy=new T.Object3D()
@@ -726,7 +764,7 @@ function environment(b,cycle,power,now,energy,charge){
  beams.style.opacity=studio?(.12+change*.25+power*.2)*flash:cl((energy+charge*.45)*(.48+power)*flash*1.65)
  if(energy||charge)beams.style.transform='rotate('+(reducedMotion.matches?0:8*sin(b*.75))+'deg)'
  SKY.style.transform='translate('+2.2*sin(cycle*.28)+'%,'+(-1.2+1.2*cos(cycle*.44))+'%) scale('+(1.09+.084*sin(.16*cycle)**2+power*.1)+')'
- const brightness=studio?.75-.32*dark+.14*power+.09*change:.86-.45*dark+power*.75+energy*.18+charge*.1
+ const brightness=studio?.75-.32*dark+.14*power+.09*change:.86-.45*dark+power*.32+energy*.12+charge*.07
  SKY.style.filter='brightness('+brightness+') saturate('+((studio?1.03:1.16)-dark*.64)+')'
  if(studio){
   const beat=floor(b)
@@ -746,7 +784,7 @@ function environment(b,cycle,power,now,energy,charge){
   let a=i*74.31+cycle*.09+.06*now,r=3.2+sin(i*.38)
   dummy.position.set(r*sin(a),((i*3.751+60-alt-now*.24)%12)-3,r*cos(a))
   dummy.scale.set(.34,i%7?1:2.2,.65)
-  if(studio)dummy.scale.multiplyScalar(1-smooth((dummy.position.z-1.1)/.9))
+  dummy.scale.multiplyScalar(1-smooth((dummy.position.z-1.1)/.9))
   dummy.rotation.set(i+now,i*.3+now*1.21,i*.91)
   dummy.updateMatrix();shards.setMatrixAt(i,dummy.matrix)
  }
@@ -775,16 +813,6 @@ function impact(s,cycle){
  const v=padPos(p.beat,cycle,s)
  const [x,y]=screen(v),big=p.accent,k=age/p.life,h=Math.sqrt(k),amp=Math.min(1,p.life/.27)*(p.release?1.38:big?1.2:1)*(p.perfect?1:.78)*(.54+.77*flash)
  const c=p.bridge?'#ff88ba':'#ffda36'
- // Keep the old disc lit after takeoff. Project rings on its own plane.
- if(!p.departed&&flash>0){
-  ctx.save()
-  const size=pads.find(o=>o.n.b===p.beat).p.scale.x
-  ctx.globalAlpha=flash*min(1,4*(1-k))*p.strength
-  drawGlow(x,y,151*size,c,.75,.39)
-  ctx.lineWidth=4;ctx.strokeStyle=c
-  ctx.beginPath();discPath(v,.65*size);ctx.stroke()
-  ctx.restore()
- }
  ctx.save();ctx.globalAlpha=(1-k)**1.65
  if(p.departed){
   ellipse(x,y,55+55*h,c,8*(1-k),.46)
@@ -795,7 +823,7 @@ function impact(s,cycle){
  // open for the shoe, and use the actual radius on half-beat records.
  const size=pads.find(o=>o.n.b===p.beat).p.scale.x
  if(!reducedMotion.matches&&flash>0){
-  const t=cl((k-.055)/.88),rush=1-(1-t)**3
+  const t=cl((k-.025)/.88),rush=1-(1-t)**3
   const count=p.release?26:big?20:12
   ctx.save();ctx.globalAlpha*=min(1,t*14)*flash*1.7
   ctx.shadowBlur=7;ctx.shadowColor=c
@@ -803,32 +831,14 @@ function impact(s,cycle){
    const a=j*2.4,r=size*(.56+(.38+.14*(j%5))*rush*amp)
    if(abs(cos(a))<.36)continue
    const [sx,sy]=screen(V(v.x+cos(a)*r,v.y+.04+4*t*(1-t)*(.14+.1*(j%4))*amp,v.z+sin(a)*r))
-   const w=(j%3?12:29)*(1-t)*size
+   const w=(j%3?13:34)*(1-t)*size
    ctx.save();ctx.translate(sx,sy);ctx.rotate(Math.atan2(sy-y,sx-x))
-   ctx.fillStyle=j%3?c:white
+   ctx.fillStyle=j%3?(p.release?lime:c):white
    ctx.beginPath();ctx.moveTo(-w,0);ctx.lineTo(0,-3);ctx.lineTo(w*.52,0);ctx.lineTo(0,3);ctx.fill()
    ctx.restore()
   }
   ctx.restore()
  }
- if(studio){ctx.restore();continue}
- if(p.release){
-  ctx.save();ctx.globalAlpha*=flash
-  ctx.beginPath();discPath(v,.72+.92*h);ctx.strokeStyle=lime;ctx.lineWidth=10*(1-k);ctx.stroke()
-  ctx.restore()
- }
- drawGlow(x,y,185*amp,c,.85,.52);drawGlow(x,y,163*amp,'#fffedd',cl(1-3*k),.47)
- ctx.shadowBlur=11;ctx.shadowColor=c
- // The outer wave travels farther on the downbeat. The short white core
- // and the delayed spray leave the next target visible.
- const wave=cl(k/.72)
- ctx.save();ctx.globalAlpha*=1-wave
- ctx.beginPath();discPath(v,.64+wave*1.18*amp)
- ctx.strokeStyle=c;ctx.lineWidth=16*(1-wave)+1;ctx.stroke()
- ctx.fillStyle=white;ctx.beginPath();ctx.ellipse(x,y,big?80:55,big?30:21,0,0,TAU);ctx.fill()
- ctx.restore()
- ctx.beginPath();discPath(v,.56+h*.72*amp)
- ctx.strokeStyle=c;ctx.lineWidth=10*(1-k);ctx.stroke()
 
  ctx.restore()
  }
@@ -941,27 +951,24 @@ function frame(sec,ms){
  actor.scale.setScalar(menu?1.34:1.11)
  mixer.setTime(m.pose)
  shadow.position.copy(landing);shadow.position.y+=.024;shadow.visible=!menu;shadow.material.opacity=.65*(1-m.jump)
- if(studio){
-  shadow.position.y+=act&&!act.departed?spring(act,sec):0
-  shadow.material.opacity=.77*(1-m.jump)
- }
+ shadow.position.y+=act&&!act.departed?spring(act,sec):0
  glow.position.copy(landing);glow.position.y+=.59;glow.position.z+=.58;glow.color.set(hold?pink:0xffc154)
  glow.intensity=menu?2.4:hold&&sec>=holding.s?3.5+charge*6:(act?.departed?0:hit*10*flash)+energy*1.5
  if(studio&&!menu)glow.intensity*=.58
  let start=max(-1-cycle,-1.6),until=min(lastBeat-cycle,6.35)
  const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-1.5&&n.b<cycle+5.85)
  const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(6.35,left+bridgeNote.len):0
- const wireY=studio?-.28:-.075
+ const wireY=-.28
  // Route the cable below both the levelled vinyl and its spring travel.
  const compression=min(0,spring(act,sec))
- const flex=studio?q=>{
+ const flex=q=>{
   let y=act?compression*(1-smooth(abs(q-act.beat+cycle)/.67)):0
-  if(bridgeNote){
+  if(studio&&bridgeNote){
    const end=q<left+bridgeNote.len/2?left:left+bridgeNote.len
    y+=min(0,bridgeLift(end)-rise*(q-end))*(1-smooth((abs(q-end)-.44)/.46))
   }
   return y
- }:null
+ }
  cable(start,until,path(.042,0,wireY,flex));filament(start,until,path(.014,.01,wireY+.021,flex))
  // Move the visual cue forward even if a late tap can still be accepted.
  let guideIndex=cursor
@@ -1008,7 +1015,7 @@ function frame(sec,ms){
   p.rotation.y=-.93*d+now*(1.4+2*pulse)
  }
  traceLimbs(dance,cycle,sec,m,energy)
- if(studio)lightContact(act,sec)
+ lightContact(act,sec)
  R.render(S,cam)
  ctx.clearRect(0,0,720,1280)
  if(menu||end)return
@@ -1020,7 +1027,7 @@ function frame(sec,ms){
  // especially when adjacent half-beats overlap.
  const pad=next&&pads.find(p=>p.n.b===target)
  ctx.save()
- if(!studio&&pad&&age<.35&&target-b<1.6){
+ if(pad&&age<.35&&target-b<1.6){
   ctx.beginPath();ctx.rect(0,0,720,1280)
   discPath(pad.p.position,.68*pad.p.scale.x)
   ctx.clip('evenodd')
@@ -1067,17 +1074,6 @@ function frame(sec,ms){
    ctx.strokeStyle=col;ctx.lineWidth=width;ctx.stroke()
   }
   text(ready?'松手':'按住',x,y+91,ready?34:29,ready?lime:white)
-  ctx.restore()
- }
- if(energy===1&&!studio){
-  ctx.save()
-  ctx.globalAlpha=(.32+.45*hit)*flash
-  ctx.strokeStyle=lime;ctx.lineWidth=3
-  for(let i=0;i<26;i++){
-   const side=i%2?1:-1,t=(sec*1.7+i*.737)%1
-   const x=360+side*(281+74*t+25*sin(i)),y=640+(i%13-6)*(62+36*t)
-   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+side*45,y+(y-640)*.18);ctx.stroke()
-  }
   ctx.restore()
  }
  // Project the same radius as the actual vinyl. No independent HUD timing lane.
@@ -1164,7 +1160,7 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=false
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}

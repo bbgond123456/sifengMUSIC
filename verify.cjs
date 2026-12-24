@@ -169,10 +169,11 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
    pulses.length=0
    const t=qa.notes[0].s+ms/1000
    qa.step(t);qa.down('tap');qa.release('tap');qa.seek(t+.010)
-   return {grade:qa.notes[0].grade,...qa.dance(t+.010),count:pulses.length}
+   return {lit:qa.read().impactVisible,grade:qa.notes[0].grade,...qa.dance(t+.010),count:pulses.length}
   },ms)
   assert.equal(press.grade,Math.abs(ms)<=85?1:.65)
   assert.equal(press.count,ms<0?0:1)
+  assert.equal(press.lit,ms>=0&&ms<150)
   if(ms<0){
    assert.ok(press.jump>0)
    assert.equal(press.contact,undefined)
@@ -188,11 +189,12 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   const contact=await p.evaluate(ms=>{
    const t=qa.notes[0].s+Math.max(0,ms)/1000+.016
    qa.seek(t);qa.step(t+.001)
-   return {...qa.dance(t),count:pulses.length,combo:qa.read().combo}
+   return {lit:qa.read().impactVisible,...qa.dance(t),count:pulses.length,combo:qa.read().combo}
   },ms)
   assert.equal(contact.count,1);assert.equal(contact.combo,1)
   assert.equal(contact.contact,0);assert.ok(contact.compression<0)
   assert.equal(contact.departed,ms===150)
+  assert.equal(contact.lit,!contact.departed)
   if(ms<=0)assert.ok(contact.jump<1e-6)
   if(ms===-80)await shot('press-contact')
   await p.evaluate(()=>{
