@@ -22,7 +22,7 @@ const launch=require('./browser.cjs'),fs=require('fs'),[,,mode,from=0,to=116.2]=
  if(lead)await p.evaluate(()=>qa.opening());else await p.click('#go',{timeout:60000})
  await p.waitForFunction(()=>window.qa?.read().state==='play',null,{timeout:90000})
  await p.evaluate(lead=>{
-  window.todo=qa.notes.flatMap(n=>[[n.s,1],[n.end+.001,0],...Array.from({length:Math.max(0,n.len-1)},(_,j)=>[qa.toSec(n.b+j+1),2])]).sort((a,b)=>a[0]-b[0])
+  window.todo=perfect(qa.notes).concat(qa.notes.flatMap(n=>Array.from({length:Math.max(0,n.len-1)},(_,j)=>[qa.toSec(n.b+j+1),2]))).sort((a,b)=>a[0]-b[0])
   window.goto=t=>{while(todo.length&&todo[0][0]<=t){const [s,k]=todo.shift();window.now=s+.086+lead;qa.step(s);if(k===1)qa.down('auto');else if(k===0)qa.release('auto')}window.now=t+.086+lead}
  },lead)
  if(mode==='frames'){

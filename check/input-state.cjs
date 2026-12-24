@@ -17,7 +17,7 @@ function extend(){
  // ts 为事件产生时的页面时间（毫秒）
  V.emit=(type,ts=V.now,id=7)=>{
   const pointer=type.startsWith('pointer')
-  const e=pointer?new PointerEvent(type,{pointerId:id,bubbles:true}):new KeyboardEvent(type,{code:id===7?'KeyF':id,bubbles:true})
+  const e=pointer?new PointerEvent(type,{pointerId:id,bubbles:true,clientX:200,clientY:type==='pointerdown'?500:420}):new KeyboardEvent(type,{code:id===7?'KeyF':id,bubbles:true})
   Object.defineProperty(e,'timeStamp',{value:ts});(pointer?document.querySelector('main'):window).dispatchEvent(e)
  }
  V.begin=async()=>{
@@ -72,12 +72,14 @@ function song(notes,errors,stalled){
  notes.forEach((n,i)=>{
   if(errors[i]==null)return
   const at=n.s+errors[i]/1000
-  events.push(['pointerdown',at],['pointerup',n.len?n.end-.06:at+.002])
+  if(n.mash)for(let k=0;k<n.need;k++){const t=at+(n.end-.12-at)*k/n.need;events.push(['pointerdown',t],['pointerup',t+.03])}
+  else if(n.flick)events.push(['pointerdown',at],['pointermove',at+.03],['pointerup',at+.05])
+  else events.push(['pointerdown',at],['pointerup',n.len?n.end-.06:at+.002])
   if(!stalled(i))return
   stalls.push([at-.008,at+.1])
-  if(n.len)stalls.push([n.end-.066,n.end+.04])
+  if(n.len&&!n.mash)stalls.push([n.end-.066,n.end+.04])
  })
- const grades=errors.map(e=>e==null?0:expected(e))
+ const grades=errors.map((e,i)=>e==null?0:notes[i].mash?1:expected(e))
  return {events,stalls,want:{grades,...tally(grades,notes.map(n=>n.len)),strays:0}}
 }
 const random=seed=>()=>{seed=seed*48271%2147483647;return seed/2147483647}
@@ -90,7 +92,7 @@ if(require.main===module)(async()=>{
  const boot=async query=>{
   await p.goto('http://localhost/index.html'+query+'#qa')
   for(let i=0;i<600&&!await p.evaluate(()=>{V.tick();return !!window.qa&&!document.querySelector('#go').disabled});i++)await p.waitForTimeout(50)
-  await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end})=>({b,s,len,end})))
+  await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need,flick})=>({b,s,len,end,mash,need,flick})))
  }
  const check=(group,label,got,want,extra=[])=>{
   const bad=[...extra]
@@ -99,7 +101,8 @@ if(require.main===module)(async()=>{
     want.grades.forEach((g,i)=>{if(g!==undefined&&got.grades[i]!==g)bad.push(`第 ${i+1} 点应为 ${name(g)}，实为 ${name(got.grades[i])}`)})
    }else if(got[k]!==want[k])bad.push(`${({score:'分数',combo:'连击',best:'最高连击',streak:'连续 Perfect',earned:'准确率累计',strays:'空按',state:'状态',contacts:'踩盘振动'})[k]||k} 应为 ${want[k]}，实为 ${got[k]}`)
   }
-  got.sets?.forEach((n,i)=>{if(n>1)bad.push(`第 ${i+1} 点结算了 ${n} 次`)})
+  // 大跳先按时机记 Good，上滑后再补成 Perfect，所以最多写两次
+  got.sets?.forEach((n,i)=>{if(n>(notes[i].flick?2:1))bad.push(`第 ${i+1} 点结算了 ${n} 次`)})
   rows.push({group,label,bad})
  }
  const whole=async(group,label,notes,errs,stalled,until)=>{
@@ -107,7 +110,7 @@ if(require.main===module)(async()=>{
   for(const [order,lag] of [['先输入',0],['先画面帧',3]]){
    const got=await p.evaluate(c=>V.song(c),{events,stalls,lag,until}),extra=[]
    // 过期的踩盘振动可以省略，但不能多，也不能为 Miss 振动
-   const most=want.grades.reduce((sum,g,i)=>sum+(g?notes[i].len?2:1:0),0)
+   const most=want.grades.reduce((sum,g,i)=>sum+(g?notes[i].mash?notes[i].need+1:notes[i].len||notes[i].flick?2:1:0),0)
    if(got.contacts>most)extra.push(`踩盘振动最多 ${most} 次，实为 ${got.contacts} 次`)
    check(group,`${label}｜${order}`,got,{...want,state:'end'},extra)
   }
@@ -179,7 +182,7 @@ if(require.main===module)(async()=>{
  },base)
  // 4 轻松难度
  await p.evaluate(()=>{V.to(200);for(let i=0;i<4;i++){V.tick();V.pass(16)}document.querySelector('#again').click();document.querySelector('[data-level=easy]').click()})
- await p.evaluate(()=>V.start());notes=await p.evaluate(()=>qa.notes.map(({b,s,len,end})=>({b,s,len,end})))
+ await p.evaluate(()=>V.start());notes=await p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need,flick})=>({b,s,len,end,mash,need,flick})))
  await whole('轻松难度','每拍卡顿，全部 +60 ms（满分）',notes,all(60),every,118)
  const await0=await p.evaluate(()=>V.late);await br.close()
 

@@ -21,78 +21,70 @@ export function weight(beat){
  return Math.min(1,.12+.0028*bass+.0052*attack+(i%4===0?.18:0))
 }
 // look: night, neon, sunrise and daylight treatments of the gold ear canal.
+// hint names the move an act introduces.
 export const sections=[
  {b:0,  name:'侧耳',look:[0,0,0,0],energy:.05},
  {b:32, name:'入场',look:[0,0,0,0],energy:.5},
- {b:64, name:'霓虹',look:[0,1,0,0],energy:.72},
- {b:96, name:'静场',look:[1,0,0,0],energy:.12},
- {b:112,name:'盘旋',look:[1,0,0,0],energy:.3},
+ {b:64, name:'霓虹',look:[0,1,0,0],energy:.72,hint:'绿碟　按下就往上滑'},
+ {b:96, name:'静场',look:[1,0,0,0],energy:.12,hint:'先听一遍　再照着打'},
+ {b:112,name:'盘旋',look:[1,0,0,0],energy:.3, hint:'橙桥　能点多快点多快'},
  {b:164,name:'升天',look:[0,0,1,0],energy:1},
  {b:196,name:'天光',look:[0,0,0,1],energy:1},
  {b:228,name:'谢幕',look:[0,0,0,1],energy:.35}
 ]
 export const sectionAt=b=>{let i=0;while(sections[i+1]?.b<=b)i++;return i}
 
-// Fixed phrases, written as beat or [beat, hold length].
-const phrases={
- // Two-beat steps teach the ring, one bridge teaches the hold. Beats 30
+// The whole chart is written by hand against the measured accents.
+//   b            tap              [b, n]        hold for n beats
+//   up(b)        tap and swipe, then a two-beat leap
+//   echo(b)      answers the same rhythm heard four beats earlier
+//   mash(b,n,k)  k taps in n beats, at any speed
+const up=b=>({b,flick:true}),echo=b=>({b,echo:true}),mash=(b,len,need)=>({b,len,need,mash:true})
+const phrases=[
+ // 侧耳: two-beat steps teach the ring, one bridge teaches the hold. Beats 30
  // and 31 drop out of the recording, so one long leap opens the chorus.
- 0:[0,2,4,5,6,[8,2],12,13,14,15,[16,1],18,19,20,21,22,[24,2],27,28,29],
- 32:[32,33,34,35,[36,1],38,38.5,39,40,41,42,43,[44,2],47,48,48.5,49,50,50.5,51,[52,1],54,54.5,55,[56,2],59],
- 96:[96,[98,4],104,[106,4]],
+ 0,2,4,6,[8,2],12,14,15,[16,1],18,19,20,21,22,[24,2],27,28,29,
+ // 入场
+ 32,33,34,35,[36,1],38,38.5,39,40,41,42,43,[44,2],47,48,48.5,49,50,50.5,51,[52,1],54,54.5,55,[56,2],59,
+ 60,61,62,
+ // 霓虹: every phrase runs into a leap, the last time into two in a row.
+ 64,65,up(66),          68,69,70,71,            72,73,up(74),          76,76.5,77,up(78),
+ up(80),up(82),         84,85,85.5,87,          [88,1],90,91,91.5,     92,93,up(94),
+ // 静场: beats 96 to 99 and 104 to 107 are for listening.
+ echo(100),echo(101),echo(102),
+ echo(108),echo(109),echo(109.5),echo(110),
+ // 盘旋: thin at first, denser every four bars, up to the long charge.
+ 112,114,115,           116,117,119,            120,[122,1],           124,125,126,127.5,
+ 128,129,130,131,       mash(132,2,5),135,      136,137,[138,1],       140,141,141.5,143,
+ 144,145,145.5,146,147, 148,149,149.5,up(150),  152,152.5,153,154,154.5,155,
  // Everything stops for beats 161 to 163. The dancer hangs in the dark.
- 156:[156,156.5,157,157.5,158,159,160],
- 224:[224,224.5,225,225.5,226,226.5,227],
- 228:[228,229,[230,4],236,237,[238,4],242.5,243]
-}
-// Bars between the fixed phrases pick the pattern that lands on the
-// strongest measured accents. Repeats cost points, so phrases keep changing.
-const P={
- walk:[0,1,2,3],late:[0,1,2,2.5,3],early:[0,.5,1,2,3],middle:[0,1,1.5,2,3],
- lift:[0,1,2,3,3.5],short:[0,[1,1],3],push:[0,1.5,2,3],pull:[0,1,2.5,3],
- long:[0,[1,2]],pair:[0,.5,1,2,2.5,3],roll:[0,1,1.5,2,2.5,3],rush:[0,.5,1,1.5,2,3],
- drive:[0,1,2,2.5,3,3.5]
-}
-const plan=[
- [60,96,['walk','late','middle','short','walk','late','long','early','roll']],
- [112,128,['walk','late','short','middle']],
- [128,144,['late','early','lift','short','pull','middle']],
- [144,156,['pair','roll','drive','rush']],
- [164,196,['push','pull','late','pair','short','roll','middle','long','drive']],
- [196,224,['pull','push','roll','drive','short','pair','rush','late','long']]
-]
-function accent(b){
- const i=Math.floor(b),{attack,half,bass}=beats[Math.min(lastBeatIndex,i)]
- return b%1?half:attack+.15*bass
-}
-function pickBar(bar,names,used){
- let best,top=-Infinity
- for(const name of names){
-  const hits=P[name].flatMap(x=>Array.isArray(x)?[bar+x[0],bar+x[0]+x[1]]:[bar+x])
-  const mean=hits.reduce((sum,b)=>sum+accent(b),0)/hits.length
-  const recent=used.lastIndexOf(name),gap=recent<0?9:used.length-recent
-  const value=mean+1.6*hits.length-(gap<2?60:gap<4?14:gap<6?5:0)-4*used.filter(n=>n===name).length
-  if(value>top){top=value;best=name}
- }
- used.push(best);return best
-}
-function fullChart(){
- const list=Object.values(phrases).flat()
- for(const [from,to,names] of plan){
-  const used=[]
-  for(let bar=from;bar<to;bar+=4)
-   for(const x of P[pickBar(bar,names,used)])list.push(Array.isArray(x)?[bar+x[0],x[1]]:bar+x)
- }
- return list.map(x=>Array.isArray(x)?x:[x,0]).sort((a,b)=>a[0]-b[0])
-}
-// easy keeps every bridge and drops the half beats.
+ mash(156,4,10),
+ // 升天: the drop is a leap.
+ up(164),166,167,       168,169,170.5,171,      [172,2],175,175.5,     176,177,177.5,178.5,
+ up(180),182,183,183.5, 184,184.5,185,186,187,  [188,1],190,190.5,191, 192,193,up(194),
+ // 天光: all of it together.
+ 196,197.5,198,199,     200,201,201.5,202,203,  204,205,205.5,206,207,207.5, 208,209,209.5,[210,1],
+ 212,213,213.5,up(214), mash(216,2,5),219,219.5, 220,221,222,222.5,223, 224,224.5,225,up(226),
+ // 谢幕
+ 228,229,[230,4],236,237,[238,4],242.5,243
+].map(x=>Array.isArray(x)?{b:x[0],len:x[1]}:typeof x==='number'?{b:x}:x)
+// The dancer rides these stretches with a hand to the ear, nothing to press.
+export const listenBeats=4
+export const listens=[96,104]
+
+// easy keeps every bridge and leap, drops the half beats and asks for fewer taps.
 export function chart({easy=false,from=0,to=Infinity}={}){
- const notes=fullChart().filter(([b])=>b>=from&&b<to&&!(easy&&b%1&&b<242))
-  .map(([b,len])=>({b,len,s:toSec(b),end:toSec(b+len),done:false}))
+ const notes=phrases.filter(({b})=>b>=from&&b<to&&!(easy&&b%1&&b<242))
+  .map(n=>{
+   const len=n.len||0,note={...n,len,s:toSec(n.b),end:toSec(n.b+len),done:false}
+   if(n.mash){note.hits=0;if(easy)note.need=Math.ceil(n.need*.6)}
+   return note
+  })
  // Number the taps inside each run of half beats, for the cue dots.
+ const plain=n=>n&&!n.len&&!n.echo
  for(let i=0;i<notes.length;){
   let j=i
-  while(!notes[j].len&&notes[j+1]&&!notes[j+1].len&&notes[j+1].b-notes[j].b===.5)j++
+  while(plain(notes[j])&&plain(notes[j+1])&&notes[j+1].b-notes[j].b===.5)j++
   if(j>i)for(let k=i;k<=j;k++){notes[k].burst=k-i+1;notes[k].run=j-i+1}
   i=j+1
  }

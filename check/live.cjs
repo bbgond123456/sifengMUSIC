@@ -9,7 +9,7 @@ const launch=require('./browser.cjs'),assert=require('node:assert/strict')
  await p.waitForSelector('#go:enabled')
  await p.tap('#go');await p.waitForFunction(()=>window.qa?.read().state==='play')
  const result=await p.evaluate(()=>new Promise(resolve=>{
-  const events=qa.notes.flatMap(n=>[[n.s,'keydown'],[n.end+(n.len?.01:.03),'keyup']]).sort((a,b)=>a[0]-b[0])
+  const events=perfect(qa.notes).map(([s,k])=>[s,k?'keydown':'keyup'])
   const t0=performance.now(),s0=qa.time();let frames=0,drift=0
   function step(){
    frames++

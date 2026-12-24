@@ -82,7 +82,7 @@ function cases(notes){
  for(const ms of [-150,-80,0,80,85,86,150,160,161])for(const d of [8,60,100,150])single('普通拍',4,ms,d)
  single('普通拍',4,80,150,true);single('普通拍',4,150,60,true)
  // 2 半拍：前一拍稍晚，后一拍准点。前一拍的按键不能算到后一拍头上
- for(const b of notes.filter((n,i)=>n.b%1&&!(notes[i-1].b%1)).map(n=>Math.floor(n.b)).filter((_,i)=>i%5===0)){
+ for(const b of notes.filter((n,i)=>n.b%1&&notes[i-1].b===Math.floor(n.b)).map(n=>Math.floor(n.b)).filter((_,i)=>i%5===0)){
   const k=i(b),[n,m]=[notes[k],notes[k+1]]
   for(const [ms,d] of [[80,100],[80,150],[110,100]]){
    const at=n.s+ms/1000
@@ -91,7 +91,7 @@ function cases(notes){
   }
  }
  // 3 粉桥：起拍、桥尾松手
- for(const b of [16,24,98,238]){
+ for(const b of [16,24,172,238]){
   const k=i(b),n=notes[k]
   for(const [ms,d] of [[80,60],[80,150],[150,60]]){
    const at=n.s+ms/1000
