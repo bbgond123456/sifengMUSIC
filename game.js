@@ -1,3 +1,4 @@
+import {concertStage} from './concert.js'
 import {lastKick,toSec,toBeat,weight,chart} from './rhythm/score.js'
 import * as T from 'three'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
@@ -9,6 +10,7 @@ mixer.clipAction(g.animations[0]).play()
 
 const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',TAU=Math.PI*2
 const params=new URLSearchParams(location.search)
+const concert=(params.get('concert')??document.documentElement.dataset.concert)==='1'
 const sample=params.get('sample')==='1'
 const studio=(params.get('look')??document.documentElement.dataset.look)==='1'
 if(studio)main.classList.add('studio')
@@ -220,7 +222,7 @@ function ui(){
  if(end)results()
  else if(!playing){
   $('h1').textContent=menu?'司凤升天':'暂停'
-  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
+  $('h2').textContent=menu?(sample?'黄金耳道　/　手感小样':concert?'黄金耳道　/　共鸣舞台':studio?'黄金耳道　/　舞台小样':fast?'黄金耳道　/　加速半拍':'黄金耳道　/　重音版'):'PAUSED'
   $('#info').innerHTML=menu&&sample?'白圈收至碟边时，<b>点屏幕或按空格</b><br>倒数后连打 9 拍　·　约 4 秒':menu?(fast?'白圈收至碟边时，':'跟着底鼓，')+'<b>点屏幕或按空格</b><br><span style="color:#ff92cc">粉色长桥</span>　按住直到桥尾　·　16 秒':
    points(score)+' 分　'+combo+' 连击<br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
  }
@@ -458,6 +460,7 @@ function ellipse(x,y,r,col,w=3,sy=.34){
 S.fog=new T.Fog(0x401621,10.4,19.6)
 const beams=$('#beams')
 const SKY=$('#sky');$('#outer').style.backgroundImage='url('+SKY.src+')'
+const showConcert=concert?await concertStage(S,SKY):null
 const arc=.84,rise=.63,rad=1.98
 function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
 const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,roughness:.22}),edge=basic(0xffce71),hot=basic(0xff5da7)
@@ -916,6 +919,10 @@ function frame(sec,ms){
  const m=motion(dance,cycle),landing=loc(0)
  if(menu){m.pos.set(-.24,.21+.08*sin(now*2),2.08);m.pose=6.75;m.angle=.05+.23*sin(now*1.65)}
  environment(menu?0:b,cycle,power,now,energy,charge)
+ if(showConcert){
+  const level=menu||reducedMotion.matches?0:flash
+  showConcert.update(b,cycle,level,charge,act?.release?age:-1,lastBeat)
+ }
  // Aim through the landing area. Keep impact zoom small, particularly
  // for the two adjacent half-beats, so the next disc stays in view.
  const follow=menu||reducedMotion.matches?0:m.jump
@@ -1160,7 +1167,7 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=false
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,concert:showConcert?.read()}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}

@@ -258,6 +258,38 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  assert.ok(edges.every(s=>s.edge>=720*.04))
  assert.equal((await read()).score,28180)
  assert.equal((await read()).combo,24)
+ // Background motion must follow song time, including a paused bridge
+ // release and the reduced-motion fallback. Gameplay uses the same chart.
+ assert.equal((await read()).concert,undefined)
+ await launch.openGame(p,'?concert=1')
+ await p.waitForSelector('#go:enabled',{timeout:60000})
+ await p.evaluate(()=>qa.seek(0))
+ assert.match(await p.textContent('h2'),/共鸣舞台/)
+ await retry()
+ const concert=await p.evaluate(()=>{
+  const cues=[]
+  for(const n of qa.notes){
+   qa.step(n.s);qa.down('a')
+   if(n.b===12){
+    qa.seek(n.s+.02);cues.push(qa.read().concert)
+    qa.seek(n.end-.08);qa.release('a')
+    for(const dt of [-.04,.16,.16,.35]){
+     qa.seek(n.end+dt);cues.push(qa.read().concert)
+    }
+   }else{qa.step(n.end+.01);qa.release('a')}
+  }
+  return cues
+ })
+ assert.ok(concert[0].active&&concert[0].drive>0)
+ assert.equal(concert[1].rush,0)
+ assert.ok(concert[2].rush>.45)
+ assert.deepEqual(concert[2],concert[3])
+ assert.equal(concert[4].rush,0)
+ assert.equal((await read()).score,28180)
+ await p.emulateMedia({reducedMotion:'reduce'})
+ await p.waitForFunction(()=>matchMedia('(prefers-reduced-motion: reduce)').matches)
+ await p.evaluate(()=>qa.seek(15.55))
+ assert.equal((await read()).concert.active,false)
  assert.deepEqual(errors,[]);console.log('OK')
  await br.close()
 })().catch(e=>{console.error(e);process.exit(1)})
