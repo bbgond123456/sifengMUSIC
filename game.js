@@ -1,5 +1,6 @@
 import {goldLight} from './gold-light.js'
 import {goldStage} from './stage.js'
+import {createOpening,openingLength} from './intro.js'
 import {concertStage} from './concert.js'
 import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
@@ -143,6 +144,7 @@ function soundBank(){
  make('tail',.5,(t,h)=>.5*slide(420,220,40,t)*env(t,24)+.4*h*env(t,90)+.34*bell(1109,t,26)+(t>.07?.42*bell(740,t-.07,9)+.2*bell(1480,t-.07,11):0))
  make('cue',.07,(t,h)=>.5*sine(1480,t)*env(t,95)+.16*h*env(t,120))
  make('ding',.4,(t,h)=>.36*bell(1480,t,9)+.3*bell(2217,t,12)+.12*h*env(t,50))
+ make('thunder',1.5,(t,h)=>(.9*h*(env(t,26)+.35*env(t,3.4)*(.5+.5*Math.sin(47*t+9*Math.sin(13*t))))+.9*Math.sin(TAU*(46*t+34*(1-env(t,9))/9))*env(t,3.6)))
  make('miss',.15,(t,h)=>.47*Math.sin(440*t+14*(1-env(t,35)))*env(t,22)+.2*h*env(t,36))
  make('tick',.09,(t,h)=>.5*sine(920,t)*env(t,56)+.2*h*env(t,80))
 }
@@ -177,6 +179,7 @@ function vibrate(pattern){
  if(!haptics||!navigator.vibrate)return
  try{navigator.vibrate(pattern)}catch{} // Embedded players may block the API.
 }
+const skipOpening=location.hash==='#qa',landAt=.4
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)')
 function recoil(force){
  if(!haptics||manual||reducedMotion.matches||!$('#stage').animate)return
@@ -277,7 +280,8 @@ $('section').addEventListener('click',e=>{
 })
 const count=q=>notes.filter(n=>n.grade===q).length
 const accuracy=()=>earned/Math.max(1,notes.length+strays)
-async function start(){
+let opening=false,openingBuffer,openingSource
+async function start(withOpening=false){
  if(lock)return
  lock=true;$('#parts').hidden=true;$('#go').disabled=true;$('#go').textContent='正在载入音乐…'
  try{
@@ -291,14 +295,24 @@ async function start(){
  // Disconnect scheduled hits from the previous attempt before resuming audio.
  drums?.disconnect();drums=ac.createGain();drums.connect(bus)
  guide?.disconnect();guide=ac.createGain();guide.gain.value=guideLevel;guide.connect(bus)
- source?.stop();stopRise();await ac.resume()
+ source?.stop();openingSource?.stop();openingSource=null;stopRise();await ac.resume()
  buffer??=await ac.decodeAudioData(Uint8Array.from(atob('SONGDATA'),c=>c.charCodeAt(0)).buffer)
+ opening=withOpening
+ if(opening)openingBuffer??=await ac.decodeAudioData(Uint8Array.from(atob('OPENDATA'),c=>c.charCodeAt(0)).buffer)
 
  notes=setRange();setStage();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=-100;keys.clear()
  bus.gain.value=muted?0:.91;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.81;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=startAt
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
- const begin=ac.currentTime+.08
+ let begin=ac.currentTime+.08
+ if(opening){
+  // The opening lives in negative song time, so pausing and the clock
+  // need no special case.
+  openingSource=ac.createBufferSource();openingSource.buffer=openingBuffer
+  openingSource.connect(track);openingSource.start(begin)
+  begin+=openingLength
+  play('thunder',.36,1,begin-openingLength+9.72);play('thunder',.6,.82,begin+landAt)
+ }
  origin=begin-startAt
  // Some decoders keep the MP3 encoder delay. The trimmed length is known.
  const delay=buffer.duration>songEnd+.012?1105/44100:0
@@ -397,6 +411,7 @@ function down(key,event){
   return
  }
  if(state!='play'||keys.has(key))return
+ if(opening&&time()<landAt){if(time()>.7-openingLength&&!lock)start();return}
  // A press made before this countdown ended belongs to the paused song.
  if(event&&!manual&&event.timeStamp<inputSince)return
  const s=inputTime(event);advance(s);if(state!='play')return
@@ -429,7 +444,8 @@ function release(key,event){
  const s=inputTime(event),ok=canRelease(holding,s)
  judge(holding,ok?holding.q:0,Math.min(s,holding.end),ok?'':'松早了')
 }
-$('#go').onclick=()=>{if(state=='pause')pause();else if(state==='end'||state==='menu')start()}
+// Show the opening on a full run from the front page, not on every retry.
+$('#go').onclick=()=>{if(state=='pause')pause();else if(state==='end'||state==='menu')start(state==='menu'&&practice<0&&!skipOpening)}
 $('#again').onclick=()=>{if(state=='end'){state='menu';ui()}else if(state==='pause')start()}
 
 $('#pause').onclick=pause
@@ -657,6 +673,7 @@ for(let i=0;i<32;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),ahead
 const trailSteps=24,jointFrames=[]
 const lightFX=goldLight(ctx)
 const skull=g.scene.getObjectByName('Head')
+const prologue=createOpening({R,ctx,actor,mixer,skull,ear:award.ear,text})
 const ribbons=['HandL','HandR','ToeL','ToeR'].map((name,i)=>{
  // One tapered strip per joint. The hot filament and its softer fringe
  // share a draw call, with a longer falloff on the wrists.
@@ -1008,6 +1025,8 @@ function portrait(end,ms){
 }
 function frame(sec,ms,previewAge){
  const menu=state==='menu',end=state==='end',now=menu?ms/1000:sec
+ if(opening&&sec<0&&!menu&&!end){lightFX.reset();prologue.draw(sec+openingLength,flash,reducedMotion.matches);return}
+ prologue.release()
  if(menu||end){portrait(end,ms);return}
  if(actor.parent!==S)S.add(actor)
  const b=toBeat(sec),dance=toBeat(danceTime(sec))
@@ -1071,6 +1090,10 @@ function frame(sec,ms,previewAge){
  actor.position.y+=.018+(act?.departed?0:(1-m.jump)*spring(act,sec))
  actor.rotation.set(0,m.angle+yaw-.19*wobble,.23*wobble)
  actor.scale.setScalar(1.11)
+ // Thrown down from the opening onto the first record.
+ const landed=opening?sec-landAt:9
+ if(landed<0)actor.position.y+=8.5*(1-cl(sec/landAt)**2)
+ else if(landed<.5)actor.scale.y*=1-.30*Math.exp(-9*landed)*cos(landed*30)
  mixer.setTime(m.pose)
  shadow.position.copy(landing);shadow.position.y+=.024;shadow.visible=true;shadow.material.opacity=.65*(1-m.jump)
  shadow.position.y+=act&&!act.departed?spring(act,sec):0
@@ -1253,6 +1276,12 @@ function frame(sec,ms,previewAge){
   }
  }
  sectionCard(phase,elapsed,still)
+ if(opening&&sec<1.4){
+  // Lightning drops the dancer onto the first record.
+  const age=sec-landAt,[x,y]=screen(V(landing.x,landing.y+.1,landing.z))
+  if(age>-.08&&!still)for(const k of [0,1])prologue.bolt(x+(k?170:-60),-30,x,y,3+k*17+floor(age*24),Math.exp(-6*max(0,age))*(k?.7:1.3),8)
+  if(age>=0&&flash){ctx.globalAlpha=.6*flash*Math.exp(-11*age);ctx.fillStyle='#fff3cf';ctx.fillRect(0,0,720,1280);ctx.globalAlpha=1}
+ }
  if(b<firstBeat-.08&&cursor===0){
   let count=Math.ceil(firstBeat-b)
   text(count>3?'准备':count,360,460,count>3?52:92,lime)
@@ -1314,7 +1343,7 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=false
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(firstBeat-1,b)))
+if(location.hash.startsWith('#qa'))window.qa={opening:()=>start(true),read:()=>({state,opening,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(firstBeat-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  toSec,toBeat,step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}

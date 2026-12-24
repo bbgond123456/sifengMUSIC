@@ -165,6 +165,27 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   assert.equal(await phone.evaluate(()=>qa.read().combo),i+1,'Tap at y='+y)
  }
  await phone.tap('#pause');assert.equal(await phone.evaluate(()=>qa.read().state),'pause')
+ // ---- Opening: shown from the front page, one tap skips it ----
+ const show=await context.newPage()
+ show.on('pageerror',e=>errors.push(String(e)))
+ await launch.openGame(show,'','#qa-opening');await show.waitForSelector('#go:enabled',{timeout:60000})
+ const state=()=>show.evaluate(()=>({...qa.read(),t:qa.time()}))
+ const playing=()=>show.waitForFunction(()=>qa.read().state==='play',null,{timeout:30000})
+ await show.tap('#go');await playing();await show.waitForTimeout(900)
+ let now=await state();assert.ok(now.opening&&now.t<-3,'Opening runs ahead of the song')
+ await show.tap('#pause');now=await state();assert.equal(now.state,'pause')
+ await show.tap('#go');await playing();assert.ok((await state()).opening,'Pause keeps the opening')
+ await show.touchscreen.tap(200,500);await show.waitForFunction(()=>!qa.read().opening&&qa.read().state==='play')
+ now=await state();assert.ok(now.t>-.5&&now.t<2&&now.strays===0&&now.combo===0,'Skip starts the song cleanly')
+ // Later frames are identical with and without it: every borrowed bone,
+ // light and material is handed back.
+ const still=t=>show.evaluate(t=>{qa.render(t);qa.render(t);return [...document.querySelectorAll('canvas')].map(c=>c.toDataURL())},t)
+ await show.evaluate(()=>qa.step(0));const plain=[await still(2.6),await still(20)]
+ await show.evaluate(()=>qa.opening());await playing();now=await state();assert.ok(now.opening)
+ await show.evaluate(()=>{for(let t=-10.9;t<1.4;t+=.23)qa.seek(t)})
+ const after=[await still(2.6),await still(20)]
+ assert.deepEqual(after.map((x,i)=>x.map((y,j)=>y===plain[i][j])),plain.map(x=>x.map(()=>true)),'Opening leaves the stage untouched')
+ await show.emulateMedia({reducedMotion:'reduce'});await show.evaluate(()=>{for(const t of [-10,-6,-3.4,-1,.5])qa.seek(t)})
  await context.close()
  // ---- Sandboxed previews block blob: and network requests ----
  const boxed=await br.newPage({viewport:{width:405,height:720}})

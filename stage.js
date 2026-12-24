@@ -64,5 +64,5 @@ export async function goldStage(renderer,actor){
   }
   ctx.restore()
  }
- return {portrait,medal,tier:()=>tier}
+ return {ear,portrait,medal,tier:()=>tier}
 }
