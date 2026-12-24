@@ -4,7 +4,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  const beats=JSON.parse(fs.readFileSync('rhythm/beats.json'))
  // ---- Chart ----
  const full=chart(),easy=chart({easy:true})
- assert.deepEqual([beats.length,full.length,easy.length],[244,195,165])
+ assert.deepEqual([beats.length,full.length,easy.length],[244,192,163])
  for(const [i,b] of beats.entries())if(i)assert.ok(b.time-beats[i-1].time>.45&&b.time-beats[i-1].time<.475,'Beat spacing at '+i)
  for(const notes of [full,easy])for(const [i,n] of notes.entries()){
   assert.equal(n.s,toSec(n.b));assert.equal(n.end,toSec(n.b+n.len))
@@ -15,10 +15,10 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  // Difficulty rises, breathes and rises again. Taps per second for each act.
  const rate=(notes,from,to=244)=>notes.filter(n=>n.b>=from&&n.b<to).reduce((sum,n)=>sum+(n.need||1),0)/(toSec(to)-toSec(from))
  const curve=sections.map((s,i)=>rate(full,s.b,sections[i+1]?.b))
- for(const [i,want] of [1.2,1.9,1.8,.95,2.25,2.05,2.65,1.1].entries())assert.ok(Math.abs(curve[i]-want)<.06,'Density of '+sections[i].name+' '+curve[i])
+ for(const [i,want] of [1.2,1.9,1.8,.55,2.25,2.05,2.65,1.1].entries())assert.ok(Math.abs(curve[i]-want)<.06,'Density of '+sections[i].name+' '+curve[i])
  assert.ok(rate(full,112,128)<1.7&&rate(full,128,144)>2.2&&rate(full,144,160)>3,'The climb keeps climbing')
  // From the third act on, no bar repeats the one before it.
- const bar=b=>full.filter(n=>n.b>=b&&n.b<b+4).map(n=>[n.b-b,n.len,n.flick,n.echo,n.mash].join()).join(' ')
+ const bar=b=>full.filter(n=>n.b>=b&&n.b<b+4).map(n=>[n.b-b,n.len,n.mash].join()).join(' ')
  for(let b=68;b<228;b+=4)assert.notEqual(bar(b),bar(b-4),'Bar repeats at '+b)
  assert.deepEqual(sections.flatMap((s,i)=>chart({from:s.b,to:sections[i+1]?.b})).map(n=>n.b),full.map(n=>n.b))
  for(let b=-3;b<lastBeatIndex;b+=.37)assert.ok(Math.abs(toBeat(toSec(b))-b)<1e-9)
@@ -74,10 +74,10 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  })
  assert.equal(run.bad,0,'Pose out of range')
  assert.ok(run.contact.every(j=>Math.abs(j)<1e-6),'Dancer airborne on a beat')
- assert.equal(run.rings.length,full.filter(n=>!n.echo).length,'Every note but the echoes shows its ring')
+ assert.equal(run.rings.length,full.length,'Every note shows its ring')
  const tight=run.rings.filter(([,l,r,t,b])=>l<8||r>712||t<130||b>1190)
  assert.deepEqual(tight,[],'Target ring leaves the play area')
- assert.deepEqual(await read().then(r=>[r.score,r.combo,r.streak,r.strays,r.tier]),[maximum(full),195,195,0,3])
+ assert.deepEqual(await read().then(r=>[r.score,r.combo,r.streak,r.strays,r.tier]),[maximum(full),192,192,0,3])
  const pulses=await p.evaluate(()=>window.pulses)
  const holds=full.filter(n=>n.len&&!n.mash),charges=full.filter(n=>n.mash)
  assert.equal(pulses.filter(p=>p===19).length,holds.reduce((sum,n)=>sum+n.len-1,0),'One pulse per inner beat')
@@ -86,10 +86,10 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await finish()
  assert.equal((await read()).state,'end')
  assert.equal(await p.textContent('h1'),'全完美')
- assert.equal(await p.locator('#plot .perfect').count(),195)
+ assert.equal(await p.locator('#plot .perfect').count(),192)
  assert.equal(await p.locator('#acts .full').count(),8)
  assert.match(await p.textContent('#best'),/新纪录/)
- assert.equal(await p.evaluate(()=>localStorage.sfMoves),String(maximum(full)))
+ assert.equal(await p.evaluate(()=>localStorage.sfBest3),String(maximum(full)))
 
  // ---- Lighting follows the arrangement, not the player ----
  await go()
@@ -131,26 +131,10 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.keyboard.down('KeyF');assert.equal((await read()).state,'play')
  await p.evaluate(()=>qa.step(qa.notes.find(n=>n.len===4&&!n.mash).end-.1))
  await p.keyboard.up('KeyF');assert.equal((await read()).combo,1)
- // ---- The three moves ----
+ // ---- The charge ----
  await finish();await go()
  const moves=await p.evaluate(()=>{
   const at=b=>qa.notes.find(n=>n.b===b),out={}
-  const touch=(type,y=500)=>({type,clientX:200,clientY:y})
-  const swipe=(n,late,...moves)=>{
-   const before=qa.read();qa.step(n.s+late);qa.down('p1',touch('pointerdown'))
-   for(const [t,y] of moves){qa.step(n.s+late+t);qa.slide('p1',touch('pointermove',y))}
-   qa.step(n.s+late+.4);qa.release('p1',touch('pointerup',moves.at(-1)?.[1]??500))
-   return [n.grade,!!n.flicked,qa.read().strays-before.strays]
-  }
-  out.leap=[
-   swipe(at(66),0,[.05,440]),swipe(at(74),0),swipe(at(78),0,[.05,497]),swipe(at(80),0,[.35,400]),swipe(at(82),.12,[.05,440])]
-  // Tapping along with the lesson is free. Before it, a stray still counts.
-  const quiet=qa.read()
-  for(const b of [96,97,98,99]){qa.step(qa.toSec(b)+.01);qa.down('a');qa.release('a')}
-  out.listen=[qa.read().strays-quiet.strays]
-  for(const b of [100,101,102]){qa.step(at(b).s);qa.down('a');qa.release('a')}
-  out.echo=[100,101,102].map(b=>at(b).grade)
-  qa.step(qa.toSec(103)+.1);qa.down('a');qa.release('a');out.late=qa.read().strays-quiet.strays
   const charge=(n,taps,after=0)=>{
    qa.step(n.s-.2);const s=qa.read().strays
    for(let i=0;i<taps;i++){qa.step(n.s-.1+i*.08);qa.down('a');qa.release('a')}
@@ -161,9 +145,22 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   out.charge=[charge(at(132),3,2),charge(at(156),16),charge(at(216),2)]
   return out
  })
- assert.deepEqual(moves.leap,[[1,true,0],[.65,false,0],[.65,false,0],[.65,false,0],[.65,true,0]],'Swipe')
- assert.deepEqual([moves.listen,moves.echo,moves.late],[[0],[1,1,1],1],'Listen and answer')
  assert.deepEqual(moves.charge,[[.65,3,0],[1,16,0],[0,2,0]],'Charge')
+ // ---- Every accepted press answers at once, whatever its timing ----
+ await finish();await go()
+ const answers=await p.evaluate(()=>{
+  const start=AudioBufferSourceNode.prototype.start,heard=[]
+  AudioBufferSourceNode.prototype.start=function(t=0,...a){heard.push(Math.max(0,t-this.context.currentTime));return start.call(this,t,...a)}
+  const out=[-.15,-.08,0,.08,.15].map((late,i)=>{
+   const n=qa.notes[8+3*i];qa.step(n.s-.2);heard.length=pulses.length=0
+   qa.step(n.s+late);qa.down('a');qa.release('a')
+   const landed=qa.dance(n.s+late+.045)
+   return [heard.length>0&&heard[0]===0,pulses.length,late>0||landed.jump<.02,qa.read().state]
+  })
+  AudioBufferSourceNode.prototype.start=start
+  return out
+ })
+ assert.deepEqual(answers,Array(5).fill([true,1,true,'play']),'Sound, motor and landing follow the finger')
  // A consistently late run keeps the combo and proposes an offset.
  await finish();await go();await play(95);await finish()
  assert.equal(await p.textContent('h1'),'全连击')
@@ -172,7 +169,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.evaluate(()=>{const i=document.querySelectorAll('#panel input')[1];i.value=0;i.dispatchEvent(new Event('input',{bubbles:true}))})
 
  // ---- Practice: each section starts just ahead of its first note ----
- const best=await p.evaluate(()=>localStorage.sfMoves)
+ const best=await p.evaluate(()=>localStorage.sfBest3)
  await home()
  for(const [i,s] of sections.entries()){
   await p.click('[data-practice]');await p.click('[data-part="'+i+'"]')
@@ -180,19 +177,19 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   await go()
   const own=chart({from:s.b,to:sections[i+1]?.b}),{range}=await read()
   assert.deepEqual(await p.evaluate(()=>qa.notes.map(n=>n.b)),own.map(n=>n.b))
-  assert.ok(own[0].s-range[2]>1.4&&own[0].s-range[2]<(own[0].echo?6.2:4.2),'Count-in for '+s.name)
+  assert.ok(own[0].s-range[2]>1.4&&own[0].s-range[2]<4.2,'Count-in for '+s.name)
   await play();await finish()
   const end=await read();assert.deepEqual([end.state,end.score,end.acc],['end',maximum(own),1])
   await home()
  }
- assert.equal(await p.evaluate(()=>localStorage.sfMoves),best)
+ assert.equal(await p.evaluate(()=>localStorage.sfBest3),best)
  await p.click('[data-practice]');await p.click('[data-part="-1"]')
  // ---- Easy keeps its own record ----
  await p.click('[data-level=easy]');assert.match(await p.textContent('#best'),/000000/)
  await go();await play();await finish()
  assert.equal((await read()).score,maximum(easy))
- assert.equal(await p.evaluate(()=>localStorage.sfMovesEasy),String(maximum(easy)))
- assert.equal(await p.evaluate(()=>localStorage.sfMoves),best)
+ assert.equal(await p.evaluate(()=>localStorage.sfBest3Easy),String(maximum(easy)))
+ assert.equal(await p.evaluate(()=>localStorage.sfBest3),best)
  // ---- Touch, keyboard, reduced motion ----
  await home();await p.click('[data-level=full]');await go()
  await p.evaluate(()=>qa.seek(qa.notes[0].s));await p.keyboard.press('Space');assert.equal((await read()).combo,1)
@@ -212,11 +209,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   await phone.evaluate(i=>qa.seek(qa.notes[i].s),i);await phone.touchscreen.tap(200,y)
   assert.equal(await phone.evaluate(()=>qa.read().combo),i+1,'Tap at y='+y)
  }
- // A real finger: press, swipe up, lift.
- const cdp=await context.newCDPSession(phone),finger=(type,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:200,y}]})
- await phone.evaluate(()=>qa.seek(qa.notes.find(n=>n.flick).s))
- await finger('touchStart',600);await finger('touchMove',560);await finger('touchMove',500);await finger('touchEnd')
- assert.deepEqual(await phone.evaluate(()=>{const n=qa.notes.find(n=>n.flick);return [n.grade,n.flicked]}),[1,true],'Finger swipe')
+ assert.equal(await phone.evaluate(()=>matchMedia('(pointer: coarse)').matches&&qa.read().renderWidth<=540),true,'Phones start light')
  await phone.tap('#pause');assert.equal(await phone.evaluate(()=>qa.read().state),'pause')
  // ---- Opening: shown from the front page, one tap skips it ----
  const show=await context.newPage()

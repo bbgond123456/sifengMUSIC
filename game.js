@@ -2,7 +2,7 @@ import {goldLight} from './gold-light.js'
 import {goldStage} from './stage.js'
 import {createOpening,openingLength} from './intro.js'
 import {concertStage} from './concert.js'
-import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt,listens,listenBeats} from './rhythm/score.js'
+import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
 import {loadModel} from './glb.js'
 const $=s=>document.querySelector(s)
@@ -11,13 +11,13 @@ const g=await loadModel('BODYDATA')
 const mixer=new T.AnimationMixer(g.scene)
 mixer.clipAction(g.animations[0]).play()
 
-const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',green='#8dff5a',sky='#7fd0ff',orange='#ff9d35',TAU=Math.PI*2
+const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',orange='#ff9d35',TAU=Math.PI*2
 // One arrangement, two densities, and every section on its own for practice.
 const tiers=[10,50,100]
 let easy=false,practice=-1
 try{easy=localStorage.sfLevel==='easy'}catch{}
-// The 1.2 chart has its own maximum, so records start afresh.
-const bestKey=()=>easy?'sfMovesEasy':'sfMoves'
+// The 1.3 chart has its own maximum, so records start afresh.
+const bestKey=()=>easy?'sfBest3Easy':'sfBest3'
 // Range of the current run in beats, and its clock limits in song seconds.
 let firstBeat=0,lastBeat=lastBeatIndex,startAt=0,limit=songEnd
 function setRange(){
@@ -27,21 +27,23 @@ function setRange(){
  startAt=whole?0:max(0,toSec(from)-2.713)
  const list=chart({easy,from:firstBeat,to:whole?Infinity:to})
  const tail=list.at(-1)
- firstBeat=min(list[0].b,listens.find(b=>b>=from&&b<list[0].b)??Infinity)
+ firstBeat=list[0].b
  lastBeat=tail.b+tail.len
  limit=whole||to===undefined?songEnd:toSec(lastBeat)+.75
  return list
 }
-let state='menu',muted=false,ac,bus,track,drums,guide,buffer,source,origin,notes=[]
+let state='menu',muted=false,ac,bus,track,duck,drums,guide,buffer,source,origin,notes=[]
 let score=0,earned=0,best=0,combo=0,holding=null,keys=new Set(),fxAt=-100,pressAt=-100,stamp=-100,strays=0,lock=false,bursts=[],msg='',sub='',cursor=0
-let offset=0,flash=.56,vol=.77,guideLevel=.3,frozen=0,refresh=true,samples={},sustain=null
+// Phones start with fewer pixels, no canvas shadows, and no cue under the
+// hit: there, the cue would only expose the latency of the speaker.
+const phone=matchMedia('(pointer: coarse)').matches||location.hash==='#qa-phone'
+// Blurred canvas shadows cost a phone more than the whole 3D scene.
+if(phone)Object.defineProperty(ctx,'shadowBlur',{get:()=>0,set(){}})
+let offset=0,flash=.7,vol=1,guideLevel=phone?0:.2,frozen=0,refresh=true,samples={},sustain=null
 
 let streak=0,missAt=-100
-// The leap still waiting for its swipe, and the last tap of a charge.
-let flick=null,mashAt=-100
-const flickSec=.3
-// Presses made while the dancer listens, or just after a charge, are free.
-const listening=s=>listens.some(b=>s>=toSec(b)-.1&&s<toSec(b+listenBeats)-windowSec-epsilon)
+// Time of the last tap in a charge. Taps just after one ends are free.
+let mashAt=-100
 const charging=s=>{const n=notes[cursor];return n?.mash&&s>=n.s-windowSec-epsilon?n:null}
 let resumeTimer,remaining=0,newRecord=false,roundOffset=0
 let clockOverride=null
@@ -61,7 +63,19 @@ function syncOutput(){
   outputDelay+=Math.max(-.003,Math.min(.003,delta*.15))
  }
 }
-const time=()=>clockOverride??(ac.currentTime-origin-outputDelay-roundOffset/1000)
+// currentTime advances in steps, 10 to 40 ms apart on some phones. Follow
+// it with the page clock so that rings glide and presses are not quantised.
+let clockSkew=0,lastTick=-1
+function audioNow(){
+ const raw=ac.currentTime,page=performance.now()/1000
+ if(raw!==lastTick){
+  const seen=raw-page
+  clockSkew=Math.abs(seen-clockSkew)>.04?seen:clockSkew+(seen-clockSkew)*.08
+  lastTick=raw
+ }
+ return Math.max(raw,Math.min(raw+.04,page+clockSkew))
+}
+const time=()=>clockOverride??(audioNow()-origin-outputDelay-roundOffset/1000)
 let highScore=0
 function loadBest(){try{highScore=Number(localStorage[bestKey()])||0}catch{highScore=0}}
 loadBest()
@@ -113,13 +127,11 @@ function results(){
   plot.append(dot)
  }
  const breaks=notes.some(n=>n.len&&n.grade===0&&n.err!=null)
- const flat=notes.filter(n=>n.flick&&n.grade&&!n.flicked).length
  const tip=$('#tip'),apply=$('#apply')
  const suggested=Math.max(-200,Math.min(200,roundOffset+Math.round(mean*200)*5))
  const consistent=hits.filter(n=>n.err*mean>0).length>=hits.length*.7
  apply.hidden=true
  if(breaks)tip.textContent='粉桥松早了，按住直到桥尾亮起'
- else if(flat>1)tip.textContent='绿碟按下后要往上滑，才算满分'
  else if(hits.length<5)tip.textContent='白圈缩到唱片边缘时点按'
  else if(consistent&&Math.abs(mean)>=.025&&suggested!==offset){
   tip.textContent='判定偏移建议 '+(suggested>0?'+':'')+suggested+' ms'
@@ -142,14 +154,15 @@ function soundBank(){
   samples[n]=a
  }
  const env=(t,k)=>Math.exp(-k*t),sine=(f,t)=>Math.sin(TAU*f*t)
- // The recording already carries the kick. A hit answers it with wood and
- // gold, tuned to F sharp and C sharp, with nothing below about 180 Hz.
+ // A dry crack for the hand, a pitched knock for the weight. The attack sits
+ // between 1 and 5 kHz, where a phone speaker is loud. Tuned to F sharp and C sharp.
  const bell=(f,t,k)=>(sine(f,t)+.4*sine(2.01*f,t)*env(t,k*.7)+.2*sine(3.03*f,t)*env(t,k*1.6))*env(t,k)*Math.min(1,t*900)
  const slide=(f0,f1,k,t)=>Math.sin(TAU*(f1*t+(f0-f1)*(1-env(t,k))/k))
- make('tap',.16,(t,h)=>.75*slide(430,250,70,t)*env(t,36)+.62*h*env(t,120)+.2*bell(1480,t,30))
- make('accent',.3,(t,h)=>.95*slide(520,190,42,t)*env(t,20)+.75*h*(env(t,85)+(t>.013?.5*env(t-.013,60):0))+.24*bell(740,t,11)+.1*bell(2217,t,17))
- make('half',.1,(t,h)=>.7*slide(700,420,95,t)*env(t,58)+.6*h*env(t,150)+.26*bell(2217,t,58))
- make('tail',.5,(t,h)=>.5*slide(420,220,40,t)*env(t,24)+.4*h*env(t,90)+.34*bell(1109,t,26)+(t>.07?.42*bell(740,t-.07,9)+.2*bell(1480,t-.07,11):0))
+ const crack=(t,h)=>h*(env(t,210)+(t>.007?.7*env(t-.007,120):0))
+ make('tap',.2,(t,h)=>1.5*slide(980,330,85,t)*env(t,27)+1.7*crack(t,h)+.5*bell(1480,t,24)+.5*slide(260,120,40,t)*env(t,24))
+ make('accent',.42,(t,h)=>1.6*slide(1150,260,70,t)*env(t,19)+2.1*crack(t,h)+.8*h*env(t,30)*.5+.55*bell(1109,t,11)+.35*bell(2217,t,15)+1.1*slide(230,74,26,t)*env(t,12))
+ make('half',.13,(t,h)=>1.4*slide(1500,620,110,t)*env(t,44)+1.5*crack(t,h)+.45*bell(2217,t,40))
+ make('tail',.6,(t,h)=>1.4*slide(900,300,60,t)*env(t,20)+1.7*crack(t,h)+.5*bell(1109,t,14)+.8*slide(210,80,26,t)*env(t,13)+(t>.05?.7*bell(1480,t-.05,8)+.4*bell(2217,t-.05,10):0))
  make('cue',.07,(t,h)=>.5*sine(1480,t)*env(t,95)+.16*h*env(t,120))
  make('ding',.4,(t,h)=>.36*bell(1480,t,9)+.3*bell(2217,t,12)+.12*h*env(t,50))
  make('thunder',1.5,(t,h)=>(.9*h*(env(t,26)+.35*env(t,3.4)*(.5+.5*Math.sin(47*t+9*Math.sin(13*t))))+.9*Math.sin(TAU*(46*t+34*(1-env(t,9))/9))*env(t,3.6)))
@@ -164,14 +177,10 @@ function play(name,level=1,pitch=1,when=ac.currentTime,out=drums){
 // delayed frame nor a missed note can move it.
 function scheduleGuide(){
  for(const n of notes){
-  // An echo is played from memory. Its only sound comes four beats early.
-  if(n.echo)play('ding',.8,echoPitch(n),origin+toSec(n.b-listenBeats))
-  if(!n.echo||easy)play('cue',.5*weight(n.b),n.b%4===0?1.19:1,origin+n.s,guide)
+  play('cue',.5*weight(n.b),n.b%4===0?1.19:1,origin+n.s,guide)
   if(n.len)play('cue',.4,.75,origin+n.end,guide)
  }
 }
-// Each phrase steps through F sharp and C sharp, the notes of the song.
-const echoPitch=n=>[1,.749,1,1.498][floor(n.b)%4]
 function stopRise(){
  if(!sustain)return
  const {o,v}=sustain,t=ac.currentTime
@@ -198,55 +207,47 @@ function recoil(force){
  kickAnimation?.cancel()
  // Recoil once on contact, independently of the WebGL draw.
  kickAnimation=$('#stage').animate([
-  {transform:'scale('+(1+.032*force)+') translateY('+force*.77+'%)'},
-  {transform:'scale('+(1+.019*force)+') translateY('+(-force*.56)+'%)',offset:.28},
+  {transform:'scale('+(1+.045*force)+') translateY('+force*1.15+'%)'},
+  {transform:'scale('+(1+.022*force)+') translateY('+(-force*.75)+'%)',offset:.28},
   {transform:'scale('+(1+.008*force)+') translateY('+force*.22+'%)',offset:.59},
   {transform:'none'}
  ],{duration:165,easing:'ease-out'})
 }
 // Judgement belongs to the press. Weight, light and hit-stop belong to contact.
 // Keep both clocks in song seconds so a pause also freezes queued impacts.
+// Everything answers the press at once: sound, motor, light, and the dancer,
+// who is slammed onto the record if the hand was early. Nothing here may wait
+// for the beat, or be dropped because the speaker is slow.
 function punch(n,input,release=false){
  const beat=n.b+(release?n.len:0),due=release?n.end:n.s
- const s=Math.max(input,due),accent=release||weight(beat)>=.79
+ const s=Math.max(input,time()),accent=release||weight(beat)>=.79
  const perfect=(n.grade??n.q)===1
- const strength=(release?1:Math.min(1,weight(beat)*1.1))*(perfect?1:.74)
+ const strength=(release?1:Math.max(.74,Math.min(1,weight(beat)*1.1)))*(perfect?1:.8)
  const nextTime=n.len&&!release?n.end:notes[cursor+1]?.s??(due+1)
- // Once the dancer has left, only acknowledge the disc that was pressed.
- const departed=input-due>launchPhase*(nextTime-due)
- const event={input,s,beat,bridge:!!n.len,release,perfect,strength,accent,departed,late:input-due,
-  life:Math.min(.35,Math.max(.085,(nextTime-s)*.78)),sent:false}
+ const event={input,s,due,lead:Math.max(0,due-s),beat,bridge:!!n.len,release,perfect,strength,accent,late:s-due,
+  // The dancer may be off the ground already. Only the springs care.
+  departed:s-due>launchPhase*(nextTime-due),
+  life:Math.min(.38,Math.max(.14,(nextTime-s)*.78))}
  pressAt=input
  bursts.push(event)
  if(bursts.length>8)bursts.shift()
-
- // Only a light confirmation follows the hand. Never duck the song or
- // replay its bass transient late, particularly after a stalled frame.
- const now=ac.currentTime,at=Math.max(now,origin+due)
- if(now-origin-due<.145){
-  const name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
-  play(name,({tail:.52,half:.36,accent:.56,tap:.44})[name]*(perfect?1:.72),1,at)
-  if(n.echo)play('ding',.62,echoPitch(n),at)
-  else if(!release&&tiers.includes(combo))play('ding',.5,1,at)
- }
- sendContact(event,input)
+ const name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
+ play(name,({tail:.58,half:.5,accent:.7,tap:.62})[name]*(perfect?1:.75),1)
+ if(!release&&tiers.includes(combo))play('ding',.6)
+ // Dip the song for a moment, so the hit cuts through a small speaker.
+ const g=duck.gain,t=ac.currentTime
+ g.cancelScheduledValues(t);g.setTargetAtTime(name==='half'?.72:accent?.5:.6,t,.003);g.setTargetAtTime(1,t+.045,.055)
+ vibrate(contactPulse(event))
+ recoil(event.strength*(release?1.3:accent?1.2:1))
 }
-// The web vibration API accepts durations, not motor amplitude. Leave
-// headroom between ordinary steps, a downbeat, bridge pickup and release.
+// The web vibration API accepts durations, not motor amplitude. A small motor
+// needs some 25 ms to be felt at all.
 function contactPulse(e){
- if(e.departed)return 10
- if(!e.perfect)return e.release?[24,18,13]:16
- if(e.release)return [42,22,29]
- if(e.bridge)return [24,16,30]
- if(e.beat%1)return 17
- return e.accent?[36,20,18]:26
-}
-function sendContact(e,sec){
- if(e.sent||sec<e.s)return
- e.sent=true
- if(sec-e.s>=e.life)return
- vibrate(contactPulse(e))
- recoil(e.strength*(e.release?1.17:e.accent?1:.72))
+ if(!e.perfect)return e.release?30:22
+ if(e.release)return [45,25,35]
+ if(e.bridge)return 38
+ if(e.beat%1)return 24
+ return e.accent?48:32
 }
 const contactAt=sec=>bursts.findLast(e=>e.s<=sec)
 
@@ -270,7 +271,7 @@ function ui(){
   $('h1').innerHTML=menu?'司凤<em>升天</em>':'暂停'
   $('h2').textContent=menu?(practice<0?'黄金耳道　/　全曲 1:56':'分段练习　/　'+sections[practice].name):'PAUSED'
   $('#info').innerHTML=menu?
-   '<div id="guide"><span><i></i>点按</span><span><i class="long"></i>按住</span><span><i class="up"></i>上滑</span><span><i class="mash"></i>狂点</span></div>'+
+   '<div id="guide"><span><i></i>点按</span><span><i class="long"></i>按住</span><span><i class="mash"></i>狂点</span></div>'+
    '<div id="mode"><button data-level="easy" aria-pressed="'+easy+'">轻松</button><button data-level="full" aria-pressed="'+!easy+'">标准</button>'+
    '<button data-practice aria-haspopup="true">'+(practice<0?'全曲':sections[practice].name)+' ▾</button></div>':
    '<b>'+points(score)+' 分　'+combo+' 连击</b><br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
@@ -299,11 +300,17 @@ async function start(withOpening=false){
  lock=true;$('#parts').hidden=true;$('#go').disabled=true;$('#go').textContent='正在载入音乐…'
  try{
  if(!ac){
- ac=new AudioContext({latencyHint:'interactive',sampleRate:44100})
- bus=ac.createGain();track=ac.createGain()
- let comp=ac.createDynamicsCompressor()
- comp.threshold.value=-6;comp.ratio.value=5;comp.attack.value=.001;comp.release.value=.09;comp.knee.value=4
- track.connect(bus);bus.connect(comp).connect(ac.destination);soundBank()
+  // Keep the native sample rate: any other one costs Android its fast path.
+ ac=new AudioContext({latencyHint:'interactive'})
+ // Play through the silent switch of an iPhone, like any game would.
+ try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
+ bus=ac.createGain();track=ac.createGain();duck=ac.createGain()
+ // A compressor would hold every hit back by its look-ahead. This curve is
+ // straight up to .7 and rounds off above, with no delay at all.
+ const clip=ac.createWaveShaper(),pre=ac.createGain(),curve=new Float32Array(4097)
+ for(let i=0;i<4097;i++){const x=(i-2048)/1024,a=Math.abs(x);curve[i]=Math.sign(x)*(a<.7?a:.7+.28*Math.tanh((a-.7)/.28))}
+ clip.curve=curve;pre.gain.value=.5
+ track.connect(duck).connect(bus);bus.connect(pre).connect(clip).connect(ac.destination);soundBank()
  }
  // Disconnect scheduled hits from the previous attempt before resuming audio.
  drums?.disconnect();drums=ac.createGain();drums.connect(bus)
@@ -313,8 +320,8 @@ async function start(withOpening=false){
  opening=withOpening
  if(opening)openingBuffer??=await ac.decodeAudioData(Uint8Array.from(atob('OPENDATA'),c=>c.charCodeAt(0)).buffer)
 
- notes=setRange();setStage();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=flick=null;stamp=fxAt=pressAt=mashAt=-100;keys.clear()
- bus.gain.value=muted?0:.91;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.81;drums.gain.value=vol
+ notes=setRange();setStage();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=mashAt=-100;keys.clear()
+ bus.gain.value=muted?0:1;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.9;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=startAt
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
  let begin=ac.currentTime+.08
@@ -397,8 +404,6 @@ function frameCutoff(s){
  return cutoff
 }
 function advance(s,cutoff=s){
- for(const event of bursts)sendContact(event,s)
- if(flick&&cutoff>flick.s+flickSec){msg='GOOD';sub='往上滑才满分';stamp=s;flick=null}
  while(notes[cursor]){
   const n=notes[cursor]
   if(n.mash){
@@ -432,6 +437,8 @@ function down(key,event){
  if(opening&&time()<landAt){if(time()>.7-openingLength&&!lock)start();return}
  // A press made before this countdown ended belongs to the paused song.
  if(event&&!manual&&event.timeStamp<inputSince)return
+ // iOS can suspend the audio behind our back, after a call for instance.
+ if(!manual&&ac.state!=='running')ac.resume()
  const s=inputTime(event);advance(s);if(state!='play')return
  keys.add(key)
  if(holding)return
@@ -451,7 +458,6 @@ function down(key,event){
  }
  const d=s-n.s
  if(d< -windowSec-epsilon){
-  if(listening(s)){msg='先听';sub='';stamp=s;return}
   const before=notes[cursor-1]
   if(before?.mash&&s<before.end+.4)return
   // Debounce extra fingers and never punish a single late press twice.
@@ -461,29 +467,10 @@ function down(key,event){
 
  n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
  if(n.len){holding=n;n.id=key;n.q=q;n.double=n.len>1&&q===1&&streak>=3;n.inner=1;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
- else if(n.flick&&event?.type==='pointerdown'){
-  // Timing is settled by the press. The swipe decides whether it counts in full.
-  flick={n,key,q,s,x:event.clientX,y:event.clientY,streak}
-  judge(n,.65,s);flick.bonus=1+min(30,combo)*.01;flick.event=bursts.at(-1);msg='上滑！';sub=''
- }else{n.flicked=!!n.flick;n.flickAt=s;judge(n,q,s)}
-}
-function slide(key,event){
- if(!flick||flick.key!==key||state!=='play')return
- const s=inputTime(event)
- if(s>flick.s+flickSec||Math.hypot(event.clientX-flick.x,event.clientY-flick.y)<.05*main.clientWidth)return
- const {n,q,bonus}=flick
- n.flicked=true;n.flickAt=s
- if(q===1){
-  n.grade=1;earned+=.35;score+=Math.round(1000*bonus)-Math.round(650*bonus)
-  streak=n.streak=flick.streak+1
-  flick.event.perfect=true;flick.event.strength/=.74
- }
- msg=q===1?'PERFECT':'GOOD';sub=q===1?'大跳！':timing(n.err);stamp=s;flick=null
- play('ding',.4,1.335);vibrate([18,12,34])
+ else judge(n,q,s)
 }
 function release(key,event){
  keys.delete(key)
- if(event?.type==='pointerup')slide(key,event)
  if(state==='resume'&&holding?.id===key){
   holding.id=null;$('#cue').textContent='按住屏幕或打击键，接上粉桥';return
  }
@@ -496,7 +483,7 @@ $('#go').onclick=()=>{if(state=='pause')pause();else if(state==='end'||state==='
 $('#again').onclick=()=>{if(state=='end'){state='menu';ui()}else if(state==='pause')start()}
 
 $('#pause').onclick=pause
-$('#sound').onclick=()=>{muted=!muted;if(bus)bus.gain.value=muted?0:.91;$('#sound').setAttribute('aria-pressed',String(muted))}
+$('#sound').onclick=()=>{muted=!muted;if(bus)bus.gain.value=muted?0:1;$('#sound').setAttribute('aria-pressed',String(muted))}
 $('#settings').onclick=()=>$('#panel').hidden=!$('#panel').hidden
 main.addEventListener('pointerdown',e=>{
  if(!e.target.closest('#settings,#panel'))$('#panel').hidden=true
@@ -527,7 +514,7 @@ function setGuide(value){
  if(guide)guide.gain.value=guideLevel
  try{localStorage.sfCue=guideLevel}catch{}
 }
-for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,77,x=>{vol=x/100;if(drums)drums.gain.value=vol},'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,56,x=>flash=x/100,'%'],['节拍提示',0,100,1,Math.round(guideLevel*100),setGuide,'%']]){
+for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,100,x=>{vol=x/100;if(drums)drums.gain.value=vol},'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,70,x=>flash=x/100,'%'],['节拍提示',0,100,1,Math.round(guideLevel*100),setGuide,'%']]){
  let l=document.createElement('label');l.innerHTML=name+'　<output>'+v+unit+'</output><input type=range min="'+min+'" max="'+max+'" step="'+step+'" value="'+v+'">';$('#panel').append(l)
  if(set===setOffset)offsetInput=l.querySelector('input')
  l.oninput=e=>{set(+e.target.value);l.firstElementChild.textContent=e.target.value+unit}
@@ -554,11 +541,10 @@ document.addEventListener('touchstart',e=>{
  if((state==='play'||state==='resume')&&e.cancelable&&!e.target.closest?.('button,#panel'))e.preventDefault()
 },{passive:false})
 document.oncontextmenu=e=>e.preventDefault()
-document.onpointermove=e=>slide('p'+e.pointerId,e)
 onpointerup=onpointercancel=e=>release('p'+e.pointerId,e)
 document.onvisibilitychange=()=>{if(document.hidden&&(state==='play'||state==='resume'))pause()}
 const R=new T.WebGLRenderer({canvas:$('#gl'),alpha:true,antialias:true,powerPreference:'high-performance'})
-R.setSize(720,1280,false)
+R.setSize(phone?540:720,phone?960:1280,false)
 const S=new T.Scene(),cam=new T.PerspectiveCamera(43,9/16,.1,65)
 const {sin,cos,PI,max,min,floor,abs}=Math, V=(...a)=>new T.Vector3(...a),cl=x=>max(0,min(1,x)),smooth=x=>cl(x)**2*(3-2*cl(x))
 const basic=(color,props)=>new T.MeshBasicMaterial({color,...props}),lit=(color,props)=>new T.MeshStandardMaterial({color,roughness:.39,metalness:.33,...props})
@@ -582,7 +568,9 @@ function texture(){
 }
 function screen(o){let p=o.clone().project(cam);return [360*(1+p.x),640*(1-p.y)]}
 function text(v,x,y,s,c='#fff',align='center'){
- ctx.textAlign=align;ctx.fillStyle=c;ctx.font='italic 1000 '+s+'px Arial,Microsoft Yahei';ctx.shadowColor='#11051c';ctx.shadowBlur=9;ctx.fillText(v,x,y);ctx.shadowBlur=0
+ ctx.textAlign=align;ctx.fillStyle=c;ctx.font='italic 1000 '+s+'px Arial,Microsoft Yahei';ctx.shadowColor='#11051c'
+ if(phone){ctx.fillStyle='#11051cc0';ctx.fillText(v,x+2,y+3);ctx.fillStyle=c}
+ ctx.shadowBlur=9;ctx.fillText(v,x,y);ctx.shadowBlur=0
 }
 function ellipse(x,y,r,col,w=3,sy=.34){
  ctx.beginPath();ctx.ellipse(x,y,r,r*sy,0,0,TAU);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.stroke()
@@ -591,7 +579,7 @@ function ellipse(x,y,r,col,w=3,sy=.34){
 // Camera-relative coordinates on a continuous helical staircase.
 S.fog=new T.Fog(0x401621,10.4,19.6)
 const SKY=$('#sky');$('#outer').style.backgroundImage='url('+SKY.src+')'
-const backdrop=await concertStage(S,SKY)
+const backdrop=await concertStage(S,SKY,phone)
 const arc=.84,rise=.63,rad=1.98
 const FAR=4.75 // records further round the stairs would sit behind the combo
 function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
@@ -599,9 +587,8 @@ const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,rou
 const base=new T.CylinderGeometry(.683,.655,.095,64),face=new T.CircleGeometry(.681,64),side=lit(0x54222b),hole=basic(0x160d1a)
 const dim=basic(0x73453b),rim=basic(0xffedb1),pinkRim=basic(0xff89c3)
 const quick=basic(0x55f7ee)
-// One colour per move, on the label and the rim.
-const kinds={flick:[basic(0x5fe02c),basic(0x9dff70)],echo:[basic(0x3f9df0),basic(0x9adcff)],mash:[basic(0xff7a12),basic(0xffb95e)]}
-const kindOf=n=>n.flick?kinds.flick:n.echo||n.listen?kinds.echo:n.mash?kinds.mash:null
+// Label and rim of a charge.
+const mashMat=[basic(0xff7a12),basic(0xffb95e)]
 let layout=[],pads=[]
 const rings=new Map()
 function ring(p,r,w,mat,y=0){
@@ -611,7 +598,7 @@ function ring(p,r,w,mat,y=0){
 }
 const label=new T.CircleGeometry(.214,32),spindle=new T.CircleGeometry(.041,16)
 function record(n,small){
- const p=new T.Group(),kind=kindOf(n),h=!kind&&(n.len||n.tail)
+ const p=new T.Group(),kind=n.mash?mashMat:null,h=!kind&&(n.len||n.tail)
  mesh(p,base,side,0,-.052)
  mesh(p,face,vinyl).rotation.x=-PI/2
  const band=ring(p,.68,.016,kind?kind[1]:h?pinkRim:edge)
@@ -630,8 +617,7 @@ function choreograph(){
   if(a.b%1)a.listen=18+(gesture++%2)
   if(!d||a.len)continue
   const span=d.b-a.b
-  if(a.flick)a.step={clip:gesture++%2?16:0,lift:1.4,hang:true}
-  else if(span<.8)a.step={clip:7,lift:.26}
+  if(span<.8)a.step={clip:7,lift:.26}
   else if(span<1.2){
    const clip=[0,1,2,8,0,3,9,10][floor(d.b)%8]
    a.step={clip,lift:clip===0?.87:clip===1?.94:clip===8?.66:.57}
@@ -641,7 +627,7 @@ function choreograph(){
  for(let i=0;i+4<layout.length;i++){
   const from=layout[i].b
   if(from<0||from%4||layout[i].phrase)continue
-  if([0,1,2,3].every(j=>!layout[i+j].len&&!layout[i+j].tail&&!layout[i+j].flick&&layout[i+j+1].b===from+j+1))
+  if([0,1,2,3].every(j=>!layout[i+j].len&&!layout[i+j].tail&&layout[i+j+1].b===from+j+1))
    for(let j=0;j<4;j++)Object.assign(layout[i+j],{phrase:true,step:{clip:14+j,lift:[.43,.82,1.01,.54][j]}})
  }
 }
@@ -650,13 +636,10 @@ function setStage(){
  layout=[{b:firstBeat-1,source:-1}]
  notes.forEach((n,source)=>{
   // Shared by the drawing code. The judged fields stay on the note itself.
-  const {b,len,burst,flick,echo,mash}=n
-  layout.push({b,len,burst,flick,echo,mash,source})
+  const {b,len,burst,mash}=n
+  layout.push({b,len,burst,mash,source})
   if(len)layout.push({b:b+len,tail:true,mash,source})
  })
- // A listening stretch is a bridge that ends on the first answered note.
- for(const b of listens)if(notes.some(n=>n.b===b+listenBeats))layout.push({b,len:listenBeats,listen:true,source:-1})
- layout.sort((x,y)=>x.b-y.b)
  choreograph()
  pads=layout.map((n,i)=>record(n,layout[i-1]?.b===n.b-.5||layout[i+1]?.b===n.b+.5))
 }
@@ -696,7 +679,7 @@ const deck=basic(0xb22861),pastDeck=basic(0x561c3a),railMat=basic(0xff89c3)
 const bridge=strip(deck),pastBridge=strip(pastDeck)
 const rails=[strip(railMat),strip(railMat)],bars=[]
 // deck, walked deck, rails, walked bars, bars ahead
-const bridgeColors={hold:[0xb22861,0x561c3a,0xff89c3,0x75304b,0xffb0c7],mash:[0xb8480c,0x55230b,0xffb95e,0x7a3a14,0xffd49a],listen:[0x1d4f86,0x152a4c,0x9adcff,0x27466e,0xa8dcff]}
+const bridgeColors={hold:[0xb22861,0x561c3a,0xff89c3,0x75304b,0xffb0c7],mash:[0xb8480c,0x55230b,0xffb95e,0x7a3a14,0xffd49a]}
 // A pair of travelling highlights on the actual curved deck. The local
 // radius and angle stay attached to it through the camera turn and flex.
 const flow=new T.ShaderMaterial({
@@ -729,7 +712,8 @@ const passedBar=basic(0x75304b),aheadBar=basic(0xffb0c7)
 for(let i=0;i<32;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
 // Sample the actual wrist and toe paths from Ballet. Cache only rig-space
 // points, never screen positions, so pause, seek and camera turns are safe.
-const trailSteps=24,jointFrames=[]
+const trailSteps=phone?16:24,jointFrames=[]
+let renderWidth=phone?540:720
 const lightFX=goldLight(ctx)
 const skull=g.scene.getObjectByName('Head')
 const prologue=createOpening({R,ctx,actor,mixer,skull,ear:award.ear,text})
@@ -777,9 +761,15 @@ function jointsAt(f,inverse){
  return jointFrames[f]
 }
 function traceLimbs(dance,cycle,sec,m,energy){
- const enabled=dance>=firstBeat&&dance<lastBeat+.85&&!reducedMotion.matches&&flash>0
+ const enabled=dance>=firstBeat&&dance<lastBeat+.85&&!reducedMotion.matches&&flash>0&&renderWidth>432
  if(!enabled){
-  for(const r of ribbons)r.draw(0,0)
+  // Without a trail the sparks still need to know where the hands are.
+  actor.updateMatrixWorld(true)
+  ribbons.forEach(({bone,path,mat,draw},i)=>{
+   const p=V(0,i<2?.156:0,0).applyMatrix4(bone.matrixWorld)
+   for(const v of path)v.copy(p)
+   mat.uniforms.gain.value=0;draw(0,0)
+  })
   return
  }
  actor.updateMatrixWorld(true)
@@ -900,7 +890,7 @@ function makePulse(){
 const pulseMesh=makePulse()
 function lightContact(act,sec){
  const age=act?sec-act.s:Infinity
- pulseMesh.visible=flash>0&&!!act&&!act.departed&&age>=0&&age<act.life
+ pulseMesh.visible=flash>0&&!!act&&age>=0&&age<act.life
  if(!pulseMesh.visible)return
  const pad=padAt(act.beat)
  const u=pulseMesh.material.uniforms
@@ -984,11 +974,12 @@ function impact(s,cycle){
  const [x,y]=screen(v),big=p.accent,k=age/p.life,h=Math.sqrt(k),amp=Math.min(1,p.life/.27)*(p.release?1.38:big?1.2:1)*(p.perfect?1:.78)*(.54+.77*flash)
  const c=p.bridge?'#ff88ba':'#ffda36'
  ctx.save();ctx.globalAlpha=(1-k)**1.65
- if(p.departed){
-  ellipse(x,y,55+55*h,c,8*(1-k),.46)
-  ctx.restore()
-  continue
+  // One white frame on the record itself, then the shock ring.
+ if(age<.09&&flash>0){
+  ctx.save();ctx.globalAlpha=min(.8,1.15*flash)*(1-age/.09)
+  ctx.beginPath();discPath(v,.70*padAt(p.beat).p.scale.x);ctx.fillStyle=white;ctx.fill();ctx.restore()
  }
+ ellipse(x,y,64+(p.release?190:big?165:125)*h*amp,k<.35?white:c,(big?15:11)*(1-k)+1,.46)
  // A delayed fan of sharp glints erupts at the rim. Keep its centre
  // open for the shoe, and use the actual radius on half-beat records.
  const size=padAt(p.beat).p.scale.x
@@ -1035,11 +1026,6 @@ function motion(b,cycle){
  const launch=notes[a.source],run=launch?.streak||0
  // Long bridges repeat a two-beat turn. The final sample stays on its end pose.
  if(a.len){
-  if(a.listen){
-   // Hand to the ear, held with a slight sway, then back for the answer.
-   const side=a.b%8?19:18,held=.36*smooth(u*7)+.63*smooth((u-.86)/.14)
-   return {pos:loc(0),pose:side+held+.02*sin(PI*2*a.len*u)*smooth(u*7)*(1-smooth((u-.8)/.1)),jump:0,angle:.08}
-  }
   const turns=a.mash?a.len:max(1,a.len/2),v=u*turns
   return {pos:loc(0),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,angle:.08}
  }
@@ -1050,20 +1036,23 @@ function motion(b,cycle){
  let pos=loc(a.b-cycle).lerp(loc(d.b-cycle),travel)
  // Blend in the earned extension only once the takeoff has been judged.
  const extension=run?smooth((b-toBeat(launch.at))/.3)*min(1,run/8):0
- const boost=launch?.flicked?smooth((b-toBeat(launch.flickAt))/.3):0
- pos.y+=jump*lift*(1+.21*extension+.22*boost)
+ pos.y+=jump*lift*(1+.21*extension)
  pos.x+=.075*jump
  // Keep an unbroken arm phrase over both half-beat jumps. The
  // first half gathers at the ear, the second flicks the hand overhead.
  const listen=span<.8?a.listen??d.listen:undefined
  return {pos,pose:listen!==undefined?listen+b-floor(a.b):clip+(hang?split(u):u),jump,angle:.08}
 }
-// Only the choreography clock pauses. The audio cursor, input events and
-// shrinking timing ring continue to use the unmodified song time.
+// Only the choreography clock is bent. An early press throws the dancer onto
+// the record within 40 ms and holds him there until the beat. A press on the
+// beat stops him for a moment. Song, input and timing rings never move.
 function danceTime(sec){
- const act=contactAt(sec),age=sec-act?.s
- if(!act?.perfect||act.late>.035||reducedMotion.matches||age>=.145)return sec
- return sec-min(.035,age)*(1-smooth((age-.035)/.11))
+ const act=contactAt(sec)
+ if(!act||reducedMotion.matches)return sec
+ if(sec<act.due)return min(act.due,sec+act.lead*min(1,(sec-act.s)/.04))
+ const age=sec-max(act.s,act.due),stop=.045-act.lead
+ if(act.late>.035||stop<=0||age>=.155)return sec
+ return sec-min(stop,age)*(1-smooth((age-stop)/.11))
 }
 function spring(event,sec){
  if(!event)return 0
@@ -1071,7 +1060,7 @@ function spring(event,sec){
  if(age<0||age>=.185)return 0
  const press=1-smooth((age-.035)/.078)
  const rebound=sin(PI*cl((age-.089)/.096))
- return event.strength*(.063*rebound-.185*press)
+ return event.strength*(.09*rebound-.25*press)
 }
 function padPos(b,cycle,sec){
  const p=loc(b-cycle)
@@ -1098,10 +1087,8 @@ function frame(sec,ms,previewAge){
  const cycle=min(lastBeat,max(firstBeat-1,dance))
  const act=contactAt(sec),age=act?sec-act.s:100,hold=!!holding
  const hit=act?cl(1-age/min(.205,act.life)):0,pain=cl(1-(sec-fxAt)/.29)
- const power=act?.departed?0:hit**2*flash*(act?.strength||0)*1.25
+ const power=hit**2*flash*(act?.strength||0)*1.45
  const mash=charging(sec),load=mash?min(1,mash.hits/mash.need):0
- const listenAt=listens.find(l=>b>=l-.02&&b<l+2*listenBeats&&notes.some(n=>n.b===l+listenBeats))
- const hearing=listenAt!==undefined&&b<listenAt+listenBeats
  const charge=hold?cl((sec-holding.s)/(holding.end-holding.s)):load
  // Keep a successful early release lit until the scheduled tail hit.
  const sustainNote=holding||notes.find(n=>n.len&&n.grade&&sec>=n.s&&sec<n.end)
@@ -1131,7 +1118,7 @@ function frame(sec,ms,previewAge){
  // right. Never rotate the camera with the dancer's pirouette.
  const drift=reducedMotion.matches?0:sin(.5*cycle-.4)
  const sway=.32*drift
- cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.27)
+ cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.5)
  const aim=V(.115+.045*follow+.085*drift,1.65+.07*follow,0)
  const yaw=still?0:-.34*blue-.12*neon-.41*sun-.2*day
  if(!still){
@@ -1158,6 +1145,11 @@ function frame(sec,ms,previewAge){
  actor.position.y+=.018+(act?.departed?0:(1-m.jump)*spring(act,sec))
  actor.rotation.set(0,m.angle+yaw-.19*wobble,.23*wobble)
  actor.scale.setScalar(1.11)
+ // Knees give on every contact, however early or late the press was.
+ if(act&&age<.3&&!reducedMotion.matches){
+  const squash=.17*act.strength*(1-.7*m.jump)*Math.exp(-13*age)*cos(age*34)
+  actor.scale.y*=1-squash;actor.scale.x*=1+.55*squash;actor.scale.z*=1+.55*squash
+ }
  // Thrown down from the opening onto the first record.
  const landed=opening?sec-landAt:9
  if(landed<0)actor.position.y+=8.5*(1-cl(sec/landAt)**2)
@@ -1167,7 +1159,7 @@ function frame(sec,ms,previewAge){
  shadow.position.y+=act&&!act.departed?spring(act,sec):0
  glow.position.copy(landing);glow.position.y+=.59;glow.position.z+=.58;glow.color.set(hold?pink:0xffc154)
  if(mash)glow.color.set(orange)
- glow.intensity=hold&&sec>=holding.s||mash?3.5+charge*6:(act?.departed?0:hit*10*flash)+energy*1.5+7*L.out
+ glow.intensity=hold&&sec>=holding.s||mash?3.5+charge*6:hit*14*flash+energy*1.5+7*L.out
  let start=max(firstBeat-1-cycle,-1.6),until=min(lastBeat-cycle,FAR)
  const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-.6&&n.b<cycle+FAR-.5)
  const left=bridgeNote?bridgeNote.b-cycle:0,right=bridgeNote?min(FAR,left+bridgeNote.len):0
@@ -1183,7 +1175,7 @@ function frame(sec,ms,previewAge){
  let guideIndex=cursor
  if(!hold&&!mash)while(notes[guideIndex]&&sec>notes[guideIndex].s+(notes[guideIndex].len?windowSec:.075))guideIndex++
  const next=notes[guideIndex],upcoming=notes[guideIndex+1]
- const busy=hold||!!mash,blind=!!next?.echo&&!easy
+ const busy=hold||!!mash
  const target=next&&(busy?next.b+next.len:next.b)
  const preview=upcoming&&upcoming.b-b<1.65?upcoming.b:null
  // The untraversed section carries the bright rails. Leave a muted
@@ -1192,7 +1184,7 @@ function frame(sec,ms,previewAge){
  const profile=null
  const front=max(0,left)
  if(bridgeNote){
-  const set=bridgeColors[bridgeNote.listen?'listen':bridgeNote.mash?'mash':'hold']
+  const set=bridgeColors[bridgeNote.mash?'mash':'hold']
   ;[deck,pastDeck,railMat,passedBar,aheadBar].forEach((m,i)=>m.color.set(set[i]))
  }
  pastBridge(left,min(0,right),path(.52,0,-.047,profile))
@@ -1224,6 +1216,7 @@ function frame(sec,ms,previewAge){
  }
  traceLimbs(dance,cycle,sec,m,energy)
  lightContact(act,sec)
+ backdrop.prepare(R)
  R.render(S,cam)
  ctx.clearRect(0,0,720,1280)
  if(power>.001){
@@ -1249,14 +1242,6 @@ function frame(sec,ms,previewAge){
  }
  impact(sec,cycle)
  ctx.restore()
- // A small unfilled mark confirms an early press without lighting the stage.
- const pending=bursts.at(-1)
- if(pending&&sec<pending.s){
-  const accepted=padAt(pending.beat).p
-  const fraction=cl((sec-pending.input)/(pending.s-pending.input))
-  ctx.beginPath();discPath(accepted.position,(.28+.34*fraction)*accepted.scale.x)
-  ctx.strokeStyle=white;ctx.lineWidth=4;ctx.stroke()
- }
  // Keep the release cue at the supporting foot. Use the same threshold
  // as input handling so a displayed release is always accepted.
  if(sliding){
@@ -1295,8 +1280,8 @@ function frame(sec,ms,previewAge){
  if(next){
   const d=target-b,p=pad.p.position
   const [x,y]=screen(p),r=Math.abs(screen(p.clone().add(V(.68*pad.scale,0,0)))[0]-x)
-  const c=next.mash?orange:next.len?pink:next.flick?green:next.burst?'#63ffed':lime
-  if(!blind&&(d<1.42||busy)){
+  const c=next.mash?orange:next.len?pink:next.burst?'#63ffed':lime
+  if(d<1.42||busy){
    const k=cl(d/(busy?next.len:1))
    const mul=1+k*(busy?.56:.84)
    ctx.save();ctx.globalAlpha=busy?1:cl((1.42-d)*5)*(d<.65?1:.60+.40*smooth(age/.09))
@@ -1317,24 +1302,10 @@ function frame(sec,ms,previewAge){
      ctx.beginPath();ctx.arc(x+(j-(next.run+1)/2)*19,bottom+19,j===next.burst?7:5,0,TAU);ctx.fill()
     }
    }
-   if(next.flick){
-    // Chevrons run upwards out of the record, brightest on the beat.
-    ctx.save();ctx.lineCap=ctx.lineJoin='round';ctx.strokeStyle=c;ctx.shadowColor='#12380a';ctx.shadowBlur=8
-    for(let j=0;j<3;j++){
-     const f=still?j/3:(j/3+2*b)%1,yy=y-34-112*f,w=34-7*f
-     ctx.globalAlpha=sin(PI*(.12+.88*f))*cl((1.42-d)*3);ctx.lineWidth=11
-     ctx.beginPath();ctx.moveTo(x-w,yy+w*.7);ctx.lineTo(x,yy);ctx.lineTo(x+w,yy+w*.7);ctx.stroke()
-    }
-    ctx.restore()
-    text('上滑',x,bottom+32,32,white)
-   }else if(!busy&&d>0){
+   if(!busy&&d>0){
     ctx.fillStyle=white;ctx.beginPath();ctx.moveTo(x-11,y-29);ctx.lineTo(x+11,y-29);ctx.lineTo(x,y-14);ctx.fill()
    }
   }
- }
- if(blind&&target-b<1.3&&!hearing){
-  const [x,y]=screen(pad.p.position)
-  text('?',x,y-26,54+8*sin(PI*b)**2,sky)
  }
  if(mash){
   // The arc fills with every tap. The ring on the far record is the time left.
@@ -1346,37 +1317,6 @@ function frame(sec,ms,previewAge){
   }
   text(full?'满！':mash.hits+'/'+mash.need,x,y+104,(full?62:56)+22*pop,full?lime:white)
   ctx.restore()
- }
- // ---- Listen, then answer: the lesson rings on the very records to be hit ----
- if(listenAt!==undefined){
-  const group=notes.filter(n=>n.echo&&n.b>=listenAt+listenBeats&&n.b<listenAt+2*listenBeats)
-  const ear=still?null:screen(V(0,.08,0).applyMatrix4(skull.matrixWorld))
-  if(hearing)for(const n of group){
-   const age=sec-toSec(n.b-listenBeats);if(age<0||age>.75)continue
-   const {p}=padAt(n.b),[x,y]=screen(p.position),k=age/.75
-   ctx.save();ctx.globalAlpha=(1-k)**1.3
-   drawGlow(x,y,120,sky,.9,.6);ellipse(x,y,44+90*Math.sqrt(k),white,7*(1-k)+1,.5);ctx.restore()
-   if(ear&&age<.42){
-    // The sound flies from the record to the ear.
-    const f=smooth(age/.42),nx=x+(ear[0]-x)*f,ny=y+(ear[1]-y)*f-130*sin(PI*f)
-    drawGlow(nx,ny,46,'#ffe08a',.9);text('♪',nx,ny+16,46,white)
-   }
-  }
-  const from=hearing?listenAt:listenAt+listenBeats,x0=210,w=300,y=1150
-  ctx.save();ctx.fillStyle='#0d0a1cb8';ctx.beginPath();ctx.roundRect(x0-44,y-32,w+88,64,32);ctx.fill()
-  ctx.fillStyle='#ffffff30';ctx.fillRect(x0,y-2,w,4)
-  for(const n of group){
-   const x=x0+w*(n.b-listenAt-listenBeats)/listenBeats,age=sec-toSec(n.b-listenBeats)
-   // Written out while it plays. Standard then wipes the answer sheet.
-   const seen=hearing?age>=0:easy||n.done
-   if(!seen)continue
-   const pop=hearing?Math.exp(-9*age):0
-   ctx.fillStyle=hearing?sky:n.done?(n.grade?lime:'#ff7974'):'#ffffff70'
-   ctx.beginPath();ctx.arc(x,y,13+9*pop,0,TAU);ctx.fill()
-  }
-  const x=x0+w*cl((b-from)/listenBeats)
-  ctx.fillStyle=white;ctx.fillRect(x-2,y-22,4,44);ctx.restore()
-  text(hearing?'听':'打',x0-74,y+15,42,hearing?sky:lime)
  }
  const accent=blue>.5?'#75deff':neon>.5?'#ff79c3':lime
  const wash=ctx.createLinearGradient(0,0,0,192)
@@ -1417,24 +1357,21 @@ function frame(sec,ms,previewAge){
   let count=Math.ceil(firstBeat-b)
   text(count>3?'准备':count,360,460,count>3?52:92,lime)
   text('白圈收至碟边时点按',360,1160,31)
- }else if(!busy&&sec-stamp<(sub==='往上滑才满分'?.6:.34)){
-  let k=cl((sec-stamp)/(sub==='往上滑才满分'?.6:.34))
+ }else if(!busy&&sec-stamp<.42){
+  let k=cl((sec-stamp)/.42)
   ctx.save();ctx.globalAlpha=cl((1-k)*2)
   const labelY=1119-43*k
-  text(msg,161,labelY,39+11*hit,!combo?'#ff7974':day>.5?white:lime);if(sub&&sub!=='正中')text(sub,161,labelY+40,27);ctx.restore()
+  text(msg,190,labelY,46+18*hit,!combo?'#ff7974':day>.5?white:lime);if(sub&&sub!=='正中')text(sub,190,labelY+40,27);ctx.restore()
  }
- if(hearing)text('听节奏，先别按',360,1222,31,sky)
- else if(listenAt!==undefined)text('照刚才的节奏打',360,1222,31,lime)
- else if(mash)text('狂点！',360,1206,40,orange)
+ if(mash)text('狂点！',360,1206,40,orange)
  else if(!hold&&next&&next.b-b<1.68&&next.b>b){
   const line=1206
   if(next.mash)text((next.len>2?'四':'两')+'拍内点满 '+next.need+' 下',360,line,31,'#ffd0a0')
-  else if(next.flick)text('按下就往上滑',360,line,31,green)
   else if(next.len)text(({1:'短桥　按住一拍',2:'长桥　按住两拍'})[next.len]??'超长桥　按住四拍',360,line,31,'#ffc0dd')
   else if(next.burst===1)text((next.run>3?next.run:['','','两','三'][next.run])+'连点',360,line,31,'#63ffed')
  }
  // Rests longer than two beats count the player back in.
- const rest=next&&!busy&&!next.echo&&b>=firstBeat?next.b-b:0
+ const rest=next&&!busy&&b>=firstBeat?next.b-b:0
  if(rest>.08&&rest<=3&&next.b-(notes[guideIndex-1]?.b??next.b)-(notes[guideIndex-1]?.len??0)>2){
   const n=Math.ceil(rest),k=rest-n+1
   ctx.save();ctx.globalAlpha=cl(k*3)
@@ -1457,34 +1394,43 @@ function sectionCard(i,age,still){
  ctx.restore()
 }
 setRange();ui()
-// Shed some 3D pixels after sustained slow frames. Keep the 2D timing
-// overlay at native resolution and never reallocate during a scored jump.
-let lastFrame=0,slowFrames=0,renderWidth=720
+// Shed 3D pixels, then the limb trails, after sustained slow frames. Keep the
+// 2D timing overlay at native resolution.
+let lastFrame=0,slowFrames=0
+function resize(width){renderWidth=width;R.setSize(width,width*16/9,false);slowFrames=0}
 function adaptResolution(ms,s){
  const gap=ms-lastFrame
  lastFrame=ms
  if(!ms||document.hidden||!(state==='menu'||state==='play'))return
- slowFrames=gap>36&&gap<400?min(40,slowFrames+1):max(0,slowFrames-1)
- if(slowFrames<8||renderWidth<=405)return
- // Reallocating costs a frame. Wait for the count-in or a rest.
+ slowFrames=gap>22&&gap<400?min(40,slowFrames+(gap>36?2:1)):max(0,slowFrames-.5)
+ if(slowFrames<14||renderWidth<=432)return
+ // Reallocating costs a frame. Slip it in right after a hit.
  const next=notes[cursor]
- if(state==='play'&&(holding||next&&s>next.s-.7))return
- renderWidth=renderWidth===720?540:405
- R.setSize(renderWidth,renderWidth*16/9,false)
- slowFrames=0
+ if(state==='play'&&(holding||next&&s>next.s-.3))return
+ resize(renderWidth>540?540:432)
+}
+// Sample the limb trails ahead of time, a few milliseconds per frame, so that
+// no new pose has to be computed in the middle of a song.
+let warmed=0
+function warm(){
+ if(warmed>=1200)return
+ prologue.release();actor.updateMatrixWorld(true)
+ const inverse=actor.matrixWorld.clone().invert(),t=performance.now()
+ while(warmed<1200&&performance.now()-t<3)jointsAt(warmed++,inverse)
 }
 function tick(ms){
  if(!manual&&state==='play')syncOutput()
  const s=state==='play'?time():frozen
  if(!manual)adaptResolution(ms,s)
  if(!manual&&state==='play')advance(s,frameCutoff(s))
+ if(!manual&&(state==='menu'||state==='play'&&opening&&s<-.1))warm()
  if(!manual&&(state==='play'||state==='menu'||refresh)){frame(s,ms);refresh=false}
  requestAnimationFrame(tick)
 }
 let manual=false
 if(location.hash.startsWith('#qa'))window.qa={opening:()=>start(true),read:()=>({state,opening,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(firstBeat-1,b)))
   const event=contactAt(s)
-  return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,slide,release,advance,
+  return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  toSec,toBeat,step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
 requestAnimationFrame(tick)
 }

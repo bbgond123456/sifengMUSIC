@@ -3,7 +3,7 @@ import {weight} from './rhythm/score.js'
 
 // Sample the plate in screen space before rendering the actual staircase.
 // All coordinates below are relative to stage0.webp, measured from top left.
-export async function concertStage(scene,image){
+export async function concertStage(scene,image,light=false){
  await image.decode()
  const plate=new T.Texture(image)
  plate.needsUpdate=true
@@ -135,6 +135,21 @@ export async function concertStage(scene,image){
  quad.frustumCulled=false
  quad.renderOrder=-1000
  quad.visible=false
+ // On phones the soft backdrop is drawn small and stretched. It is by far the
+ // longest shader, and it covers every pixel of the screen.
+ let target,small,camera
+ if(light){
+  target=new T.WebGLRenderTarget(270,480,{depthBuffer:false})
+  small=new T.Scene();camera=new T.Camera()
+  const source=new T.Mesh(quad.geometry,mat);source.frustumCulled=false;small.add(source)
+  quad.material=new T.ShaderMaterial({uniforms:{map:{value:target.texture}},depthWrite:false,depthTest:false,
+   vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,1.,1.);}',
+   fragmentShader:'varying vec2 v;uniform sampler2D map;void main(){gl_FragColor=vec4(texture2D(map,v).rgb,1.);}'})
+ }
+ function prepare(renderer){
+  if(!target)return
+  renderer.setRenderTarget(target);renderer.render(small,camera);renderer.setRenderTarget(null)
+ }
  scene.add(quad)
  function update(b,cycle,level,hold,releaseAge,view,still=false){
   quad.visible=true
@@ -151,5 +166,5 @@ export async function concertStage(scene,image){
   uniforms.offset.value.set(.022*Math.sin(cycle*.28),-.012+.012*Math.cos(cycle*.44))
   uniforms.zoom.value=1.09+.084*Math.sin(.16*cycle)**2+.025*uniforms.drive.value
  }
- return {update,read:()=>({look:uniforms.look.value.toArray(),dim:uniforms.dim.value,rush:uniforms.rush.value,drive:uniforms.drive.value})}
+ return {update,prepare,read:()=>({look:uniforms.look.value.toArray(),dim:uniforms.dim.value,rush:uniforms.rush.value,drive:uniforms.drive.value})}
 }
