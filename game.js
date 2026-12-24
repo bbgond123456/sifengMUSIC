@@ -1,3 +1,4 @@
+import {goldLight} from './gold-light.js'
 import {goldStage} from './stage.js'
 import {concertStage} from './concert.js'
 import {lastKick,toSec,toBeat,weight,chart} from './rhythm/score.js'
@@ -387,7 +388,7 @@ function down(key,event){
  }
 
  n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
- if(n.len){holding=n;n.id=key;n.q=q;n.double=q===1&&streak>=3;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
+ if(n.len){holding=n;n.id=key;n.q=q;n.double=n.len>1&&q===1&&streak>=3;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
  else judge(n,q,s)
 }
 function release(key,event){
@@ -495,10 +496,11 @@ const base=new T.CylinderGeometry(.683,.655,.095,64),face=new T.CircleGeometry(.
 const dim=basic(0x73453b),rim=basic(0xffedb1),pinkRim=basic(0xff89c3)
 const layout=[{b:-1},...scoreNotes().flatMap(n=>n.len?[n,{b:n.b+n.len,tail:true}]:[n])]
 // Tail pads use the bridge judgement for the jump off the bridge.
-let sourceIndex=-1
+let sourceIndex=-1,gesture=0
 for(const pad of layout){
  if(pad.b>=0&&!pad.tail)sourceIndex++
  pad.source=sourceIndex
+ if(pad.b%1)pad.listen=18+(gesture++%2)
 }
 const quick=basic(0x55f7ee)
 const pads=layout.map((n,i)=>{
@@ -573,7 +575,9 @@ const passedBar=basic(0x75304b),aheadBar=basic(studio?0xf574a7:0xffb0c7)
 for(let i=0;i<16;i++)bars.push(mesh(board,new T.BoxGeometry(.93,.035,.021),aheadBar))
 // Sample the actual wrist and toe paths from Ballet. Cache only rig-space
 // points, never screen positions, so pause, seek and camera turns are safe.
-const trailSteps=16,jointFrames=[]
+const trailSteps=24,jointFrames=[]
+const lightFX=goldLight(ctx)
+const skull=g.scene.getObjectByName('Head')
 const ribbons=['HandL','HandR','ToeL','ToeR'].map((name,i)=>{
  // One tapered strip per joint. The hot filament and its softer fringe
  // share a draw call, with a longer falloff on the wrists.
@@ -592,12 +596,14 @@ const ribbons=['HandL','HandR','ToeL','ToeR'].map((name,i)=>{
    void main(){
     float t=along.x;
     float y=abs(along.y*2.-1.);
-    float core=1.-smoothstep(.08,.29,y);
+    float core=1.-smoothstep(.035,.19,y);
+    // Split the palm stroke into a hot core and two fine gold filaments.
+    float lines=(1.-smoothstep(.014,.083,abs(y-.40-.09*sin(t*6.))))*(1.-heel);
     float fringe=(1.-y)*(1.-y);
     float tail=1.-smoothstep(.06,.99,t);
     vec3 gold=mix(vec3(1.,.54,.09),vec3(1.,.83,.46),heel);
     vec3 color=mix(gold,vec3(1.,.98,.84),core*(1.-t));
-    float light=(.74*core+.48*fringe)*tail*(1.-heel*.38*t);
+    float light=(core+.68*lines+.48*fringe)*tail*(1.-heel*.38*t);
     gl_FragColor=vec4(color,gain*light);
    }`
  })
@@ -608,7 +614,10 @@ function jointsAt(f,inverse){
  if(!jointFrames[f]){
   mixer.setTime(f/60)
   actor.updateMatrixWorld(true)
-  jointFrames[f]=ribbons.map(({bone})=>V().setFromMatrixPosition(bone.matrixWorld).applyMatrix4(inverse))
+  jointFrames[f]=ribbons.map(({bone},i)=>
+   // The hand origin is the wrist. The skinned fingertips reach 0.166
+   // along the bone's local Y; emit just inside the fingertip.
+   V(0,i<2?.156:0,0).applyMatrix4(bone.matrixWorld).applyMatrix4(inverse))
  }
  return jointFrames[f]
 }
@@ -620,8 +629,9 @@ function traceLimbs(dance,cycle,sec,m,energy){
  }
  actor.updateMatrixWorld(true)
  const inverse=actor.matrixWorld.clone().invert()
+ const history=.54+.08*energy
  for(let j=0;j<=trailSteps;j++){
-  const beat=dance-j*.48/trailSteps
+  const beat=dance-j*history/trailSteps
   const pose=motion(beat,cycle),f=pose.pose*60
   const first=jointsAt(floor(f),inverse),last=jointsAt(floor(f)+1,inverse)
   // Carry the trail down the moving staircase during a sustained turn.
@@ -637,13 +647,14 @@ function traceLimbs(dance,cycle,sec,m,energy){
  }
  mixer.setTime(m.pose)
  const eye=cam.getWorldDirection(V()),normal=V()
+ const merge=1-cl(ribbons[0].path[0].distanceTo(ribbons[1].path[0])/.37)
  ribbons.forEach(({path,mat,draw},i)=>{
   const length=path[0].distanceTo(path[6])+path[6].distanceTo(path[trailSteps])
-  const gain=smooth(length/.85)*smooth(dance/.32)*(.5+.5*flash)
-  mat.uniforms.gain.value=gain*(i<2?.97:.76)
+  const gain=smooth(length/.69)*smooth(dance/.32)*min(1.4,1.76*flash)
+  mat.uniforms.gain.value=gain*(i<2?1.22-.44*merge:.62)
   draw(0,gain>.02?1:0,(q,t)=>{
    const j=Math.round(t*trailSteps),v=path[j]
-   const width=(i<2?.087:.061)*(1+.19*energy)*(1-t)**.44
+   const width=(i<2?.110:.056)*(1+.19*energy)*(1-t)**.44
    normal.subVectors(path[min(trailSteps,j+1)],path[max(0,j-1)]).cross(eye).normalize().multiplyScalar(width)
    // Slide older samples down the view ray without changing the projected
    // curve. This lets the face occlude the ribbon as the hands open.
@@ -904,7 +915,10 @@ function motion(b,cycle){
  const extension=run?smooth((b-toBeat(launch.at))/.3)*min(1,run/8):0
  pos.y+=jump*lift*(1+.21*extension)
  pos.x+=.075*jump
- return {pos,pose:clip+u,jump,angle:.08}
+ // Keep an unbroken arm phrase over both half-beat jumps. The
+ // first half gathers at the ear, the second flicks the hand overhead.
+ const listen=a.listen??d.listen
+ return {pos,pose:listen===undefined?clip+u:listen+b-Math.floor(a.b),jump,angle:.08}
 }
 // Only the choreography clock pauses. The audio cursor, input events and
 // shrinking timing ring continue to use the unmodified song time.
@@ -937,11 +951,8 @@ function portrait(end,ms){
  mixer.setTime(split?16.58:end&&accuracy()<.65?17.55:15.12)
  award.portrait(end,split,t,end&&accuracy()<.65)
  ctx.clearRect(0,0,720,1280)
- for(let i=0;i<94;i++){
-  const x=(i*137.5)%720,y=((i*279.47+t*9)%820)
-  ctx.fillStyle='rgba(255,220,135,'+(.32+.22*sin(i*23+t))+')'
-  ctx.fillRect(x,y,1+i%3,1+i%4)
- }
+ lightFX.reset()
+ if(flash>0)lightFX.poster(t,flash,end)
 }
 function frame(sec,ms,previewAge){
  const menu=state==='menu',end=state==='end',now=menu?ms/1000:sec
@@ -1088,6 +1099,14 @@ function frame(sec,ms,previewAge){
  // Keep the upcoming vinyl legible through the previous impact,
  // especially when adjacent half-beats overlap.
  const pad=next&&pads.find(p=>p.n.b===target)
+ if(!still&&dance>=0&&dance<27.85){
+  const face=screen(V(0,.08,0).applyMatrix4(skull.matrixWorld))
+  const cue=pad&&target-b<1.7?screen(pad.p.position):null
+  lightFX.play({sec,b,face,cue,energy,flash,hit,charge,elapsed,
+   hands:ribbons.slice(0,2).map(({path,mat})=>({
+    points:path.map(screen),gain:mat.uniforms.gain.value
+   }))})
+ }else lightFX.reset()
  ctx.save()
  if(pad&&age<.35&&target-b<1.6){
   ctx.beginPath();ctx.rect(0,0,720,1280)
@@ -1300,7 +1319,7 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=review
-if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),stage:sceneMix,concert:concert?showConcert.read():undefined}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
+if(location.hash==='#qa')window.qa={read:()=>({state,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),stage:sceneMix,handFX:lightFX.read(),concert:concert?showConcert.read():undefined}),dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(-1,b)))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}

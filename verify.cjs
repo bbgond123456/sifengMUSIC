@@ -300,21 +300,30 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.evaluate(()=>qa.seek(0))
  await retry()
  const remix=await p.evaluate(()=>{
-  const stages=[]
+  const stages=[],turns=[],gestures=[],lights=[]
   for(const [i,n] of qa.notes.entries()){
    qa.step(n.s);qa.down('a')
+   if(n.len)turns.push(Math.floor(qa.dance(n.s+.14).pose))
+   if(n.burst===2)gestures.push([-.001,.001].map(d=>qa.dance(n.s+d).pose))
    qa.step(n.end-.06*(n.len>0));qa.release('a')
    if(i===4){qa.seek(n.end-.02);stages.push(qa.read().stage)}
    if([4,9,19].includes(i)){
     qa.seek(n.end+.2);stages.push(qa.read().stage)
-    qa.seek(n.end+.41);stages.push(qa.read().stage)
+    qa.seek(n.end+.41);stages.push(qa.read().stage);lights.push(qa.read().handFX)
    }
   }
   qa.seek(16.01)
-  return {stages,holds:qa.notes.filter(n=>n.len).map(n=>n.len),
+  return {stages,turns,gestures,lights,holds:qa.notes.filter(n=>n.len).map(n=>n.len),
    bursts:qa.notes.filter(n=>n.burst).map(n=>n.burst),score:qa.read().score}
  })
  assert.equal(remix.score,31830)
+ assert.deepEqual(remix.turns,[4,12,4,12])
+ assert.ok(remix.lights.every(n=>n>0))
+ assert.equal(remix.gestures.length,4)
+ for(const [i,[a,b]] of remix.gestures.entries()){
+  assert.equal(Math.floor(a),18+i%2)
+  assert.ok(b>=a&&b-a<.01,'Arm reset on middle tap')
+ }
  assert.deepEqual(remix.holds,[1,2,1,2])
  assert.deepEqual(remix.bursts,[1,2,3,1,2,3,1,2,3,1,2,3])
  assert.equal(remix.stages[0],0)
@@ -347,6 +356,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   await p.locator('#levels button').nth(index).click()
   assert.equal((await read()).tier,tier)
   assert.equal((await read()).stage,tier)
+  assert.equal((await read()).handFX,0)
  }
  await p.click('[data-view=pause]')
  assert.equal(await p.textContent('h1'),'暂停')

@@ -12,7 +12,7 @@ delete data.images;delete data.textures;delete data.materials
 file.fill(32,20,20+size)
 file.write(JSON.stringify(data),20)
 const {scene,animations}=await new GLTFLoader().parseAsync(file.buffer.slice(file.byteOffset,file.byteOffset+file.length),'')
-assert.equal(animations[0].duration,18)
+assert.equal(animations[0].duration,20)
 const mixer=new AnimationMixer(scene)
 mixer.clipAction(animations[0]).setLoop(LoopOnce,1).play().clampWhenFinished=true
 
@@ -60,6 +60,7 @@ function handGap(){
 
 const prev=new Map(),peaks={},turns={4:0,12:0}
 let fingers=Infinity
+const gestures=[]
 let groundError=0,pivotRadius=0,clearance=Infinity
 const fps=60
 const head=scene.getObjectByName("Head"),rest=head.quaternion.clone()
@@ -73,7 +74,7 @@ for(let i=0;i<pos.count;i++){
 assert.ok(chin.length>50&&face.length>500)
 const skull=new Vector3()
 let maxDrift=0
-for(let frame=0;frame<=18*fps;frame++){
+for(let frame=0;frame<=20*fps;frame++){
  mixer.setTime(frame/fps)
  scene.updateMatrixWorld(true)
  const clip=Math.floor(frame/fps),f=frame%fps
@@ -93,6 +94,15 @@ for(let frame=0;frame<=18*fps;frame++){
    maxDrift=Math.max(maxDrift,v.distanceTo(skull))
   }
  }
+ if((clip===18||clip===19)&&(f===20||f===45)){
+  const palm=scene.getObjectByName(clip===18?'HandL':'HandR')
+  const delta=palm.localToWorld(new Vector3(0,.156,0)).sub(head.localToWorld(new Vector3(0,.08,0)))
+  if(f===20){
+   assert.ok(delta.length()>.14&&delta.length()<.36,'Check ear gesture clearance')
+   assert.ok((clip===18?1:-1)*delta.x>.13,'Hand crossed the face')
+  }else assert.ok(delta.y>.4,'Arm did not extend above the head')
+  gestures.push(delta)
+ }
  if(frame===0)rest.copy(head.quaternion)
  if(frame===8)assert.ok(head.quaternion.angleTo(rest)>.11,'Missing landing nod')
  if([1,6,10,12,13].includes(clip)&&f>=23&&f<=31)fingers=Math.min(fingers,handGap())
@@ -106,6 +116,7 @@ for(let frame=0;frame<=18*fps;frame++){
   clearance=Math.min(clearance,lowest(left).y)
  }
 }
+assert.equal(gestures.length,4)
 const wrist=Math.max(peaks.HandL,peaks.HandR)
 console.log('Ballet at 60 Hz', {wrist,head:peaks.Head,groundError,pivotRadius,clearance,fingers,turns})
 assert.ok(wrist<7&&peaks.Head<10,'Wrist or spotting snap')

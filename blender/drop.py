@@ -79,16 +79,18 @@ tip=min(sole,key=lambda v:(rot('X',.83)@v).z)
 # share poses across beats. The game supplies the ballistic travel.
 names=['Grand jete','Tour en l air','Arabesque','Attitude','Pirouette','Port de bras','Finale','Petit saute','Swan tuck','Developpe','Soubresaut',
        'Reverse passe','Double pirouette','Curtain call',
-       'Croise','Tour passe','Grand jete en avant','Swan recovery']
+       'Croise','Tour passe','Grand jete en avant','Swan recovery','Listen left','Listen right']
 s.frame_end=1+60*len(names)
 last={}
 for f in range(s.frame_end):
  s.frame_set(f+1)
  section=min(len(names)-1,f//60);u=(f-60*section)/60
  # Bonus phrases share their takeoff and landing with the base jump.
- sequence=section>=14
+ sequence=14<=section<18
+ listen=section in (18,19)
+ side=1 if section==18 else -1
  step=section-14
- clip={11:1,12:4,13:6,14:2,15:1,16:0,17:8}.get(section,section)
+ clip={11:1,12:4,13:6,14:2,15:1,16:0,17:8,18:7,19:7}.get(section,section)
  reverse=section==11
  double=section==12
  salute=section==13
@@ -155,6 +157,16 @@ for f in range(s.frame_end):
   outgoing=ramp(.67,1)
   def carry(values):return values[step]*incoming+values[step+1]*outgoing
   single=carry((0,1,0,1,0))
+ # Two petits sautes in one beat. The arm line stays continuous through
+ # the middle contact. Only the legs repeat the half-beat plie.
+ if listen:
+  hop=(2*u)%1
+  dip=ease(hop/.14)*(1-ease((hop-.14)/.15))
+  air=ease((hop-.22)/.29)*(1-ease((hop-.67)/.31))
+  listen_in=phrase(.015,.33,.41,.74)
+  fan=phrase(.40,.71,.78,1)
+  turn=side*(-.24*listen_in+.39*fan)
+  lead=side*(-.17*listen_in+.22*fan)
  yaw=rot('Z',turn);D={}
  def put(n,q):
   p=B[n];r=p.bone.matrix_local.to_quaternion()
@@ -169,6 +181,9 @@ for f in range(s.frame_end):
   twist+=carry((0,.22,-.26,-.37,0))
   tilt+=carry((0,-.11,.055,-.12,0))
   lean+=carry((0,.045,0,.16,0))
+ if listen:
+  tilt=side*(.18*listen_in-.15*fan)
+  lean=.12*listen_in-.13*fan+.045*dip
  bow=phrase(.57,.75,.79,1) if salute else 0
  lean+=.31*bow
  tilt-=.24*bow
@@ -190,6 +205,9 @@ for f in range(s.frame_end):
  if sequence:
   glance+=carry((0,.57,-.29,-.63,0))
   cock+=carry((0,.10,0,-.21,0))
+ if listen:
+  glance=side*(-.21*listen_in-.35*fan)
+  cock=side*(.19*listen_in-.09*fan)
  put('Head',chest@rot('Z',spot+glance+glance_ahead)@rot('Y',cock-.14*look+.09*air)@rot('X',nod-.08-.56*lean-.09*air))
  for i,k in [(1,'.L'),(-1,'.R')]:
   # Curved port de bras. The wrist follows the elbow, then softens.
@@ -228,6 +246,24 @@ for f in range(s.frame_end):
   # Keep the elbow soft and let the wrist trail the opening slightly.
   upper,elbow,palm=[r.slerp(q,arms-lag*sin(arms*pi)) for r,q,lag in zip(base,goal,(0,.03,.06))]
   flap=.26*sin((u-.34)*pi*5)*arms if target==wing else 0
+  if listen:
+   # The listening palm turns inward, its opposite arm counterbalances.
+   # Fan out from shoulder to elbow to wrist as the dancer springs up.
+   cup=((i*.78,.025,.12),(-i*.66,-.04,.80),(-i*.70,.16,.61))
+   gather=arm_pose(k,cup if i==side else back)
+   open_line=arm_pose(k,diagonal if i==side else second)
+   def sweep(j):
+    delay=(0,.036,.068)[j]
+    rise=ease((u-.01-delay)/.32)
+    unfurl=ease((u-.38-delay)/.30)
+    close=ease((u-.73-delay*.35)/(.27-delay*.35))
+    return base[j].slerp(gather[j],rise).slerp(open_line[j],unfurl).slerp(base[j],close)
+   upper,elbow,palm=[sweep(j) for j in range(3)]
+   flap=0
+  # A small wrist extension follows the elbow on an open reach. Keep
+  # fifth position, pirouettes and resting contact frames unchanged.
+  if target in (back,reach,second,diagonal) and not listen:
+   palm=rot('Y',i*.17*(phrase(.17,.36,.38,.61)-phrase(.55,.7,.74,.94)))@palm
   upper=rot('Y',i*flap)@upper
   humerus=upper@(B['UpperArm'+k].bone.tail_local-B['UpperArm'+k].bone.head_local).normalized()
   lift=ease((humerus.z+.49)/1.35)
