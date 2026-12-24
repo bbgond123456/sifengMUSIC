@@ -1,10 +1,10 @@
 import * as T from 'three'
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
+import {loadModel} from './glb.js'
 
 // Render the original A ear in HUD coordinates. It has no world-space
 // collision or camera shake and never changes the playable scene lighting.
 export async function goldStage(renderer,actor){
- const glb=await new GLTFLoader().parseAsync(Uint8Array.from(atob('EARDATA'),c=>c.charCodeAt(0)).buffer,'')
+ const glb=await loadModel('EARDATA')
  const ear=glb.scene.children[0]
  const scene=new T.Scene(),cam=new T.OrthographicCamera(-360,360,640,-640,1,2000)
  cam.position.z=1000

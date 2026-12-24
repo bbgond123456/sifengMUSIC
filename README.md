@@ -46,6 +46,7 @@
 - `rhythm/score.js`：谱面、段落与难度。`phrases` 是手写段落，`plan` 从节奏型里挑选最贴合实测重音的一种，并避免重复。
 - `rhythm/beats.json`：244 拍的实测时间与重音。歌曲从 128 逐渐加速到 130.7 BPM，所以每拍单独记时。
 - `rhythm/measure.py`：从完整原曲重新剪辑并测拍，需要 ffmpeg、NumPy 与 SciPy。原曲不在仓库里。重跑的拍点与现有数据相差 1 毫秒以内，但重音可能有细微差别，提交前要重新核对谱面。
+- `glb.js`：从内存直接解码模型贴图。预览窗口等受限页面会拦截 `blob:` 地址，因此不使用它。
 - `game.js`：音频、输入、判定、舞步与绘制。`concert.js`：背景的四种光线与黑灯。`gold-light.js`：手部光点。`stage.js`：金耳徽章与首页立绘。
 - `blender/drop.py`：读取同目录模型，重新生成 `Drop.blend` 与 `assets/drop.glb`。
 

@@ -3,10 +3,10 @@ import {goldStage} from './stage.js'
 import {concertStage} from './concert.js'
 import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
+import {loadModel} from './glb.js'
 const $=s=>document.querySelector(s)
 async function run(){
-const g=await new GLTFLoader().parseAsync(Uint8Array.from(atob('BODYDATA'),c=>c.charCodeAt(0)).buffer,'')
+const g=await loadModel('BODYDATA')
 const mixer=new T.AnimationMixer(g.scene)
 mixer.clipAction(g.animations[0]).play()
 
