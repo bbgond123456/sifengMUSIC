@@ -184,7 +184,7 @@ export function createOpening({R,ctx,actor,mixer,skull,ear,text}){
   if(t>=strike){
    const age=t-strike
    for(const [h,x] of [[strike,150],[strike+.09,600],[second,420],[second+.08,60]]){const q=t-h;if(q>=0)bolt(x,-30,x+(rnd(h*9)-.5)*260,1290,floor(h*50)+floor(q*24),still?0:exp(-q*6.5)*1.3)}
-   slam('司凤',250,1010,210,age,-.09);slam('升天',480,1200,210,t-second,-.09)
+   slam('胡子',250,1010,210,age,-.09);slam('爱DJ',428,1200,188,t-second,-.09)
    for(const p of at)star(...p,150,.6)
   }
   const blast=[...hits,pop,...cuts.map(c=>c.t),strike,second].reduce((m,h)=>t>=h?max(m,exp(-(t-h)*(h===strike||h===pop?9:20))*(h===strike?.9:h===pop?.7:h<1?.34:.07)):m,0)

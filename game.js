@@ -344,8 +344,8 @@ function ui(){
  $('#subtitle').hidden=!end
  if(end){results();detail(false)}
  else if(!playing){
-  $('h1').innerHTML=menu?'司凤<em>升天</em>':'暂停'
-  $('h2').textContent=menu?(practice<0?'黄金耳道　/　全曲 1:56':'分段练习　/　'+sections[practice].name):'PAUSED'
+  $('h1').innerHTML=menu?'胡子<em>爱DJ</em>':'暂停'
+  $('h2').textContent=menu?(practice<0?'I really want...　/　1:56':'分段练习　/　'+sections[practice].name):'PAUSED'
   $('#info').innerHTML=menu?
    '<div id="guide"><span><i></i>点按</span><span><i class="long"></i>按住</span><span><i class="mash"></i>狂点</span></div>'+
    '<div id="mode"><button data-level="easy" aria-pressed="'+easy+'">轻松</button><button data-level="full" aria-pressed="'+!easy+'">标准</button>'+

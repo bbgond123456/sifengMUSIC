@@ -49,7 +49,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  const home=async()=>{await p.click('#again');assert.equal((await read()).state,'menu')}
  const play=(ms=0)=>p.evaluate(ms=>{for(const n of qa.notes){if(n.mash){for(let i=0;i<n.need;i++){qa.step(n.s+i*.15);qa.down('a');qa.release('a')}qa.step(n.end+.01);continue}qa.step(n.s+ms/1000);qa.down('a');qa.step(n.end+(n.len?.01:ms/1000));qa.release('a')}},ms)
 
- assert.match(await p.textContent('h2'),/全曲/)
+ assert.equal(await p.textContent('h1'),'胡子爱DJ');assert.match(await p.textContent('h2'),/I really want/)
  await go()
  assert.ok(Math.abs((await read()).audio-songEnd)<.05)
  // A perfect run, sampled for the pose, the target and the lighting.
