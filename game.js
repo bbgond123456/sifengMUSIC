@@ -16,8 +16,8 @@ const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc
 const tiers=[10,50,100]
 let easy=false,practice=-1
 try{easy=localStorage.sfLevel==='easy'}catch{}
-// The 1.3 chart has its own maximum, so records start afresh.
-const bestKey=()=>easy?'sfBest3Easy':'sfBest3'
+// The 1.3.2 chart has its own maximum, so records start afresh.
+const bestKey=()=>easy?'sfBest4Easy':'sfBest4'
 // Range of the current run in beats, and its clock limits in song seconds.
 let firstBeat=0,lastBeat=lastBeatIndex,startAt=0,limit=songEnd
 function setRange(){
@@ -59,24 +59,40 @@ function syncOutput(){
  if(!(contextTime>0&&age>=0&&age<.25&&performanceTime>=inputSince))return
  const delay=ac.currentTime-contextTime-age
  if(delay>=0&&delay<.5){
-  const delta=delay+.006-outputDelay
-  outputDelay+=Math.max(-.003,Math.min(.003,delta*.15))
+  // Settle during the count-in, then hardly move: a correction shifts the
+  // whole picture.
+  const delta=delay+.006-outputDelay,settled=++syncs>90
+  outputDelay+=settled?Math.max(-.0001,Math.min(.0001,delta*.01)):Math.max(-.003,Math.min(.003,delta*.15))
  }
 }
-// currentTime advances in steps, 10 to 40 ms apart on some phones. Follow
-// it with the page clock so that rings glide and presses are not quantised.
-let clockSkew=0,lastTick=-1
-function audioNow(){
- const raw=ac.currentTime,page=performance.now()/1000
+// currentTime moves in steps, up to 40 ms apart on some phones, and is read at
+// uneven moments. The page clock carries the song. The largest offset seen in
+// the last second is the one read right after a step, and the clock leans
+// towards it far too slowly for the eye to notice.
+let clockSkew=null,lastTick=-1,lastMove=0,skews=[],syncs=0
+function audioNow(page=performance.now()/1000){
+ const raw=ac.currentTime,now=performance.now()/1000
  if(raw!==lastTick){
-  const seen=raw-page
-  clockSkew=Math.abs(seen-clockSkew)>.04?seen:clockSkew+(seen-clockSkew)*.08
-  lastTick=raw
- }
- return Math.max(raw,Math.min(raw+.04,page+clockSkew))
+  const seen=raw-now
+  if(clockSkew===null||Math.abs(seen-clockSkew)>.08){clockSkew=seen;skews=[]}
+  skews.push(seen);if(skews.length>60)skews.shift()
+  clockSkew+=Math.max(-.0002,Math.min(.0002,(Math.max(...skews)-clockSkew)*.05))
+  lastTick=raw;lastMove=now
+ }else if(now-lastMove>.12)return raw
+ return page+clockSkew
 }
-const time=()=>clockOverride??(audioNow()-origin-outputDelay-roundOffset/1000)
+const songTime=audio=>audio-origin-outputDelay-roundOffset/1000
+const time=()=>clockOverride??songTime(audioNow())
+// Draw for the moment the browser gave this frame, not for the moment the
+// script got around to it. A press handled since then is never in the future.
+function frameTime(ms){
+ if(clockOverride!=null)return clockOverride
+ const s=songTime(audioNow(ms/1000)),pressed=bursts.at(-1)?.s
+ return pressed>s&&pressed-s<.05?pressed:s
+}
 let highScore=0
+// Frame pacing of the last run, shown with the timing chart.
+const frames={count:0,slow:0,sum:0}
 function loadBest(){try{highScore=Number(localStorage[bestKey()])||0}catch{highScore=0}}
 loadBest()
 try{
@@ -110,6 +126,7 @@ function results(){
   ['Perfect',perfect],['Good',good],['Miss',miss]].map(([label,value])=>'<div><strong>'+value+'</strong>'+label+'</div>').join('')
  const hits=notes.filter(n=>n.grade&&!n.mash)
  const mean=hits.reduce((sum,n)=>sum+n.err,0)/Math.max(1,hits.length)
+ if(frames.count)$('#pace').textContent='画面 '+Math.round(1000*frames.count/frames.sum)+' 帧/秒 · 卡顿 '+frames.slow+' 次 · 声音延迟 '+Math.round(1000*outputDelay)+' 毫秒'
  $('#trend').textContent=!hits.length?'还没有命中':Math.abs(mean)<.0005?'平均偏差 0 ms':'平均'+(mean<0?'早 ':'晚 ')+Math.round(Math.abs(mean)*1000)+' ms'
  const plot=$('#plot')
  plot.replaceChildren()
@@ -163,11 +180,47 @@ function soundBank(){
  make('accent',.42,(t,h)=>1.6*slide(1150,260,70,t)*env(t,19)+2.1*crack(t,h)+.8*h*env(t,30)*.5+.55*bell(1109,t,11)+.35*bell(2217,t,15)+1.1*slide(230,74,26,t)*env(t,12))
  make('half',.13,(t,h)=>1.4*slide(1500,620,110,t)*env(t,44)+1.5*crack(t,h)+.45*bell(2217,t,40))
  make('tail',.6,(t,h)=>1.4*slide(900,300,60,t)*env(t,20)+1.7*crack(t,h)+.5*bell(1109,t,14)+.8*slide(210,80,26,t)*env(t,13)+(t>.05?.7*bell(1480,t-.05,8)+.4*bell(2217,t-.05,10):0))
+ // Every act has its own drum and its own voice. The crack under the finger
+ // stays, so the touch feels the same while the music around it changes.
+ const clap=(t,h)=>h*(env(t,260)+(t>.009?.9*env(t-.009,260):0)+(t>.018?env(t-.018,60):0))
+ const drum=[
+  (t,h)=>1.6*slide(1250,820,120,t)*env(t,46)+.9*crack(t,h),                                         // wood block
+  (t,h)=>1.4*slide(700,240,70,t)*env(t,26)+1.9*crack(t,h)+.35*h*env(t,24),                          // snare
+  (t,h)=>1.1*slide(420,120,60,t)*env(t,24)+1.7*clap(t,h),                                           // clap
+  (t,h)=>.8*slide(2400,1700,160,t)*env(t,70)+.7*crack(t,h),                                         // rim click
+  (t,h)=>1.8*slide(620,190,34,t)*env(t,15)+1.3*crack(t,h),                                          // tom
+  (t,h)=>1.5*slide(1100,150,55,t)*env(t,17)+1.7*clap(t,h)+.5*h*env(t,14),                           // big clap
+  (t,h)=>1.2*slide(900,300,80,t)*env(t,28)+1.6*crack(t,h)+.4*h*env(t,18),                           // bright snare
+  (t,h)=>1.2*slide(1500,980,120,t)*env(t,50)+.8*crack(t,h)                                          // soft wood
+ ]
+ const F=740,fm=(f,t,ratio,depth,k)=>Math.sin(TAU*f*t+depth*env(t,k)*Math.sin(TAU*f*ratio*t))
+ const saw=(f,t,k)=>{let v=0;for(let j=1;j<8;j++)v+=Math.sin(TAU*f*j*t)/j*env(t,k*j*.5);return v}
+ const voice=[
+  t=>(sine(F,t)+.45*sine(3.93*F,t)*env(t,60))*env(t,13),                                            // kalimba
+  t=>.9*fm(F,t,2,2.6,34)*env(t,14),                                                                 // plucked key
+  t=>.55*(saw(F*.997,t,9)+saw(F*1.004,t,9))*env(t,9),                                               // neon synth
+  t=>(.8*sine(F,t)+.4*sine(2.76*F,t)*env(t,9)+.22*sine(5.4*F,t)*env(t,20))*env(t,5),                // glass
+  t=>1.1*slide(F*1.5,F,45,t)*env(t,12)+.3*fm(F,t,1.41,3,30)*env(t,20),                              // tabla
+  t=>.8*Math.tanh(1.6*saw(F/2,t,5)+.8*saw(F,t,6))*env(t,8),                                         // brass stab
+  t=>(.6*sine(F,t)+.55*sine(2*F,t)+.3*sine(5.02*F,t)*env(t,18))*env(t,8),                           // chime
+  t=>(.8*sine(F,t)+.35*sine(2*F,t)*env(t,8)+.15*sine(4*F,t)*env(t,24))*env(t,5)                     // music box
+ ]
+ drum.forEach((fn,i)=>make('drum'+i,.24,fn))
+ voice.forEach((fn,i)=>make('voice'+i,i===3||i===7?.7:.45,t=>fn(t)*Math.min(1,t*700)))
  make('cue',.07,(t,h)=>.5*sine(1480,t)*env(t,95)+.16*h*env(t,120))
  make('ding',.4,(t,h)=>.36*bell(1480,t,9)+.3*bell(2217,t,12)+.12*h*env(t,50))
  make('thunder',1.5,(t,h)=>(.9*h*(env(t,26)+.35*env(t,3.4)*(.5+.5*Math.sin(47*t+9*Math.sin(13*t))))+.9*Math.sin(TAU*(46*t+34*(1-env(t,9))/9))*env(t,3.6)))
  make('miss',.15,(t,h)=>.47*Math.sin(440*t+14*(1-env(t,35)))*env(t,22)+.2*h*env(t,36))
  make('tick',.09,(t,h)=>.5*sine(920,t)*env(t,56)+.2*h*env(t,80))
+}
+// F sharp major pentatonic, the scale of the song.
+const pitchOf=tone=>2**([0,2,4,7,9][tone%5]/12+floor(tone/5))
+let hitCount=0
+// Three slightly different strikes in turn, as from a real hand.
+function strike(act,level,tone,perfect,accent){
+ play('drum'+act,level*(accent?1:.86),[1,.955,1.05][hitCount++%3])
+ // A Good only knocks. A Perfect also sings the note of the song.
+ if(perfect){play('voice'+act,level*.62,pitchOf(tone));if(accent)play('voice'+act,level*.3,2*pitchOf(tone))}
 }
 function play(name,level=1,pitch=1,when=ac.currentTime,out=drums){
  const o=ac.createBufferSource(),v=ac.createGain()
@@ -202,17 +255,6 @@ function vibrate(pattern){
 }
 const skipOpening=location.hash==='#qa',landAt=.4
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)')
-function recoil(force){
- if(!haptics||manual||reducedMotion.matches||!$('#stage').animate)return
- kickAnimation?.cancel()
- // Recoil once on contact, independently of the WebGL draw.
- kickAnimation=$('#stage').animate([
-  {transform:'scale('+(1+.045*force)+') translateY('+force*1.15+'%)'},
-  {transform:'scale('+(1+.022*force)+') translateY('+(-force*.75)+'%)',offset:.28},
-  {transform:'scale('+(1+.008*force)+') translateY('+force*.22+'%)',offset:.59},
-  {transform:'none'}
- ],{duration:165,easing:'ease-out'})
-}
 // Judgement belongs to the press. Weight, light and hit-stop belong to contact.
 // Keep both clocks in song seconds so a pause also freezes queued impacts.
 // Every touch leaves a mark under the finger, whatever the game makes of it.
@@ -248,14 +290,15 @@ function punch(n,input,release=false){
  pressAt=input
  bursts.push(event)
  if(bursts.length>8)bursts.shift()
- const name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
- play(name,({tail:.58,half:.5,accent:.7,tap:.62})[name]*(perfect?1:.75),1)
+ const act=sectionAt(min(beat,lastBeatIndex)),name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
+ strike(act,({tail:.62,half:.52,accent:.7,tap:.62})[name]*(perfect?1:.8),n.tone,perfect,accent)
+ if(name==='tail')play('tail',.34,pitchOf(n.tone)/1.5)
+ else if(name==='accent')play('accent',.26)
  if(!release&&tiers.includes(combo))play('ding',.6)
  // Dip the song for a moment, so the hit cuts through a small speaker.
  const g=duck.gain,t=ac.currentTime
  g.cancelScheduledValues(t);g.setTargetAtTime(name==='half'?.72:accent?.5:.6,t,.003);g.setTargetAtTime(1,t+.045,.055)
  vibrate(contactPulse(event))
- recoil(event.strength*(release?1.3:accent?1.2:1))
 }
 // The web vibration API accepts durations, not motor amplitude. A small motor
 // needs some 25 ms to be felt at all.
@@ -340,6 +383,7 @@ async function start(withOpening=false){
  notes=setRange();setStage();touches.length=0;bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=mashAt=-100;keys.clear()
  bus.gain.value=muted?0:1;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.9;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=startAt
+ clockSkew=null;lastTick=-1;syncs=0;frames.count=frames.slow=frames.sum=0
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
  let begin=ac.currentTime+.08
  if(opening){
@@ -432,7 +476,7 @@ function advance(s,cutoff=s){
    if(s>=n.end&&cutoff>=n.end-releaseWindow)judge(n,n.q,n.end)
    else {
     if(s>=n.roll){
-     if(s<n.roll+.1){vibrate(19);recoil(.38)}
+     if(s<n.roll+.1){vibrate(19)}
      n.inner++
      n.roll=n.inner<n.len?toSec(n.b+n.inner):Infinity
     }
@@ -471,7 +515,7 @@ function down(key,event){
   if(s>=n.end)return
   n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=orange
   const k=min(1,n.hits/n.need)
-  if(n.hits<=n.need){play(n.hits===n.need?'ding':'half',.34+.2*k,n.hits===n.need?1:.8+.7*k);vibrate(n.hits===n.need?[30,14,24]:12);recoil(.22+.4*k)}
+  if(n.hits<=n.need){strike(sectionAt(n.b),.4+.2*k,n.hits-1,true,n.hits===n.need);vibrate(n.hits===n.need?[30,14,24]:12)}
   return
  }
  const d=s-n.s
@@ -515,7 +559,7 @@ function showHaptics(){
 hapticButton.onclick=()=>{
  haptics=!haptics;showHaptics()
  try{localStorage.sfVibrate=haptics?'on':'off'}catch{}
- if(haptics){vibrate([36,20,18]);recoil(1)}
+ if(haptics){vibrate([36,20,18])}
  else if(navigator.vibrate){try{navigator.vibrate(0)}catch{}}
 }
 showHaptics()
@@ -798,8 +842,6 @@ function traceLimbs(dance,cycle,sec,m,energy){
   const beat=dance-j*history/trailSteps
   const pose=motion(beat,cycle),f=pose.pose*60
   const first=jointsAt(floor(f),inverse),last=jointsAt(floor(f)+1,inverse)
-  // Carry the trail down the moving staircase during a sustained turn.
-  if(holdBeat(beat))pose.pos.copy(loc(beat-cycle))
   const t=sec-(dance-beat)*(toSec(beat+1)-toSec(beat))
   const e=contactAt(t)
   pose.pos.y+=.018+(e?.departed?0:(1-pose.jump)*spring(e,t))
@@ -827,7 +869,6 @@ function traceLimbs(dance,cycle,sec,m,energy){
   })
  })
 }
-function holdBeat(b){const n=layout[nodeAt(b)];return !!n.len&&b>=n.b&&b<n.b+n.len}
 // Side stacks with independent diaphragms pass the camera as the player climbs.
 const speakers=group(S),drums3=[],black=lit(0x200d1a),coneMat=lit(0x333042),brass=lit(0x9e4918)
 const cab=new T.CylinderGeometry(.93,.89,.36,48),cone=new T.ConeGeometry(.75,.29,40,1,true),cap=new T.SphereGeometry(.28,24,12)
@@ -1058,7 +1099,7 @@ function motion(b,cycle){
  // Long bridges repeat a two-beat turn. The final sample stays on its end pose.
  if(a.len){
   const turns=a.mash?a.len:max(1,a.len/2),v=u*turns
-  return {pos:loc(0),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,angle:.08}
+  return {pos:loc(b-cycle),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,angle:.08}
  }
  const ground=launchPhase
  const t=cl((u-ground)/(1-ground)),travel=.5*smooth(t)+.5*sin(PI*t/2),jump=float(t)
@@ -1067,6 +1108,7 @@ function motion(b,cycle){
  if(a.tail&&launch?.grade)lift*=1.18
  if(clip===10&&run>=3){clip=11;lift=.94}
  let pos=loc(a.b-cycle).lerp(loc(d.b-cycle),travel)
+ const foot=pos.clone()
  // Blend in the earned extension only once the takeoff has been judged.
  const extension=run?smooth((b-toBeat(launch.at))/.3)*min(1,run/8):0
  pos.y+=jump*lift*(1+.21*extension)
@@ -1074,14 +1116,13 @@ function motion(b,cycle){
  // Keep an unbroken arm phrase over both half-beat jumps. The
  // first half gathers at the ear, the second flicks the hand overhead.
  const listen=span<.8?a.listen??d.listen:undefined
- return {pos,pose:listen!==undefined?listen+b-floor(a.b):clip+(hang?split(u):takeoff(u)),jump,angle:.08}
+ return {pos,pose:listen!==undefined?listen+b-floor(a.b):clip+(hang?split(u):takeoff(u)),jump,foot,angle:.08}
 }
 // Only the choreography clock is bent. Song, input and timing rings never move.
-// The body obeys the finger: down onto the record within 25 ms, one frame of
-// stop to feel the weight, then straight into the next leap. It never waits for
-// the beat. What an early press gains is spread over the flight, so the next
+// The body obeys the finger: down onto the record within 25 ms, then straight
+// into the next leap. It never stops, and never waits for the beat. What an early press gains is spread over the flight, so the next
 // landing is still exactly on time.
-const slamSec=.025,stopSec=.016
+const slamSec=.025
 function danceTime(sec){
  const act=contactAt(sec)
  if(!act||reducedMotion.matches||sec>=act.nextTime)return sec
@@ -1089,9 +1130,7 @@ function danceTime(sec){
  if(act.late>.035)return sec
  const ground=Math.max(act.due,act.from),slam=act.lead>0?slamSec:0,age=sec-act.s
  if(age<slam)return act.from+(ground-act.from)*age/slam
- const go=slam+stopSec
- if(age<go)return ground
- return ground+(act.nextTime-ground)*(age-go)/(act.nextTime-act.s-go)
+ return ground+(act.nextTime-ground)*(age-slam)/(act.nextTime-act.s-slam)
 }
 function spring(event,sec){
  if(!event)return 0
@@ -1117,14 +1156,17 @@ function portrait(end,ms){
  lightFX.reset()
  if(flash>0)lightFX.poster(t,flash,end)
 }
+let shown=0
 function frame(sec,ms,previewAge){
+ shown=sec
  const menu=state==='menu',end=state==='end',now=menu?ms/1000:sec
  if(opening&&sec<0&&!menu&&!end){lightFX.reset();prologue.draw(sec+openingLength,flash,reducedMotion.matches);return}
  prologue.release()
  if(menu||end){portrait(end,ms);return}
  if(actor.parent!==S)S.add(actor)
  const b=toBeat(sec),dance=toBeat(danceTime(sec))
- const cycle=min(lastBeat,max(firstBeat-1,dance))
+ // The stage and the camera run on song time and never stop or lurch.
+ const cycle=min(lastBeat,max(firstBeat-1,b))
  const act=contactAt(sec),age=act?sec-act.s:100,hold=!!holding
  const hit=act?cl(1-age/min(.205,act.life)):0,pain=cl(1-(sec-fxAt)/.29)
  const power=hit**2*flash*(act?.strength||0)*1.45
@@ -1158,7 +1200,7 @@ function frame(sec,ms,previewAge){
  // right. Never rotate the camera with the dancer's pirouette.
  const drift=reducedMotion.matches?0:sin(.5*cycle-.4)
  const sway=.32*drift
- cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.5)
+ cam.position.set(sway,5+.17*sin(cycle*.37)+.13*follow,9.82+.14*sin(.54*cycle)-kick*.2)
  const aim=V(.115+.045*follow+.085*drift,1.65+.07*follow,0)
  const yaw=still?0:-.34*blue-.12*neon-.41*sun-.2*day
  if(!still){
@@ -1177,7 +1219,7 @@ function frame(sec,ms,previewAge){
  }
  cam.lookAt(aim)
  cam.rotateZ(.009*drift+kick*.012)
- cam.setViewOffset(720,1280,57*yaw,61+kick*9+rebound*13,720,1280);cam.updateMatrixWorld()
+ cam.setViewOffset(720,1280,57*yaw,61+kick*4+rebound*7,720,1280);cam.updateMatrixWorld()
  // Small sideways check on a miss. Ease back before the next contact.
  const slip=cl((sec-missAt)/.205)
  const wobble=reducedMotion.matches?0:sin(TAU*slip)*(1-slip)**2
@@ -1196,7 +1238,7 @@ function frame(sec,ms,previewAge){
  if(landed<0)actor.position.y+=8.5*(1-cl(sec/landAt)**2)
  else if(landed<.5)actor.scale.y*=1-.30*Math.exp(-9*landed)*cos(landed*30)
  mixer.setTime(m.pose)
- shadow.position.copy(landing);shadow.position.y+=.024;shadow.visible=true;shadow.material.opacity=.65*(1-m.jump)
+ shadow.position.copy(m.foot||m.pos);shadow.position.y+=.024;shadow.visible=true;shadow.material.opacity=.65*(1-m.jump)
  shadow.position.y+=act&&!act.departed?spring(act,sec):0
  glow.position.copy(landing);glow.position.y+=.59;glow.position.z+=.58;glow.color.set(hold?pink:0xffc154)
  if(mash)glow.color.set(orange)
@@ -1442,6 +1484,7 @@ function resize(width){renderWidth=width;R.setSize(width,width*16/9,false);slowF
 function adaptResolution(ms,s){
  const gap=ms-lastFrame
  lastFrame=ms
+ if(state==='play'&&gap>0&&gap<1000){frames.count++;frames.sum+=gap;if(gap>34)frames.slow++}
  if(!ms||document.hidden||!(state==='menu'||state==='play'))return
  slowFrames=gap>22&&gap<400?min(40,slowFrames+(gap>36?2:1)):max(0,slowFrames-.5)
  if(slowFrames<14||renderWidth<=432)return
@@ -1450,29 +1493,39 @@ function adaptResolution(ms,s){
  if(state==='play'&&(holding||next&&s>next.s-.3))return
  resize(renderWidth>540?540:432)
 }
-// Sample the limb trails ahead of time, a few milliseconds per frame, so that
-// no new pose has to be computed in the middle of a song.
-let warmed=0
-function warm(){
- if(warmed>=1200)return
- prologue.release();actor.updateMatrixWorld(true)
- const inverse=actor.matrixWorld.clone().invert(),t=performance.now()
- while(warmed<1200&&performance.now()-t<3)jointsAt(warmed++,inverse)
+// Compile every shader, upload every mesh and texture and sample every pose
+// behind the loading screen. Any of these costs a visible hitch mid-song.
+function prime(){
+ notes=setRange();setStage();S.add(actor)
+ const undo=[]
+ S.traverse(o=>{
+  const {visible,frustumCulled}=o;undo.push(()=>Object.assign(o,{visible,frustumCulled}))
+  o.visible=true;o.frustumCulled=false
+ })
+ R.compile(S,cam);backdrop.prepare(R);R.render(S,cam)
+ for(const f of undo)f()
+ actor.updateMatrixWorld(true)
+ const inverse=actor.matrixWorld.clone().invert()
+ for(let i=0;i<=1200;i++)jointsAt(i,inverse)
+ award.medal(ctx,1,1,0);award.medal(ctx,0,1,0)
+ for(const t of [.6,2,6.3,8.4,10])prologue.draw(t,flash,false)
+ prologue.release();ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,720,1280)
+ notes=[]
 }
 function tick(ms){
  if(!manual&&state==='play')syncOutput()
- const s=state==='play'?time():frozen
+ const s=state==='play'?frameTime(ms):frozen
  if(!manual)adaptResolution(ms,s)
  if(!manual&&state==='play')advance(s,frameCutoff(s))
- if(!manual&&(state==='menu'||state==='play'&&opening&&s<-.1))warm()
  if(!manual&&(state==='play'||state==='menu'||refresh)){frame(s,ms);refresh=false}
  requestAnimationFrame(tick)
 }
 let manual=false
-if(location.hash.startsWith('#qa'))window.qa={opening:()=>start(true),read:()=>({state,opening,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(firstBeat-1,b)))
+if(location.hash.startsWith('#qa'))window.qa={opening:()=>start(true),shown:()=>shown,read:()=>({state,opening,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(firstBeat-1,toBeat(s))))
   const event=contactAt(s)
   return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  toSec,toBeat,step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
+prime()
 requestAnimationFrame(tick)
 }
 run().catch(e=>{console.error(e);$('#go').textContent='请使用支持 WebGL 的浏览器'})

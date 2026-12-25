@@ -4,7 +4,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  const beats=JSON.parse(fs.readFileSync('rhythm/beats.json'))
  // ---- Chart ----
  const full=chart(),easy=chart({easy:true})
- assert.deepEqual([beats.length,full.length,easy.length],[244,192,163])
+ assert.deepEqual([beats.length,full.length,easy.length],[244,190,165])
  for(const [i,b] of beats.entries())if(i)assert.ok(b.time-beats[i-1].time>.45&&b.time-beats[i-1].time<.475,'Beat spacing at '+i)
  for(const notes of [full,easy])for(const [i,n] of notes.entries()){
   assert.equal(n.s,toSec(n.b));assert.equal(n.end,toSec(n.b+n.len))
@@ -15,8 +15,12 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  // Difficulty rises, breathes and rises again. Taps per second for each act.
  const rate=(notes,from,to=244)=>notes.filter(n=>n.b>=from&&n.b<to).reduce((sum,n)=>sum+(n.need||1),0)/(toSec(to)-toSec(from))
  const curve=sections.map((s,i)=>rate(full,s.b,sections[i+1]?.b))
- for(const [i,want] of [1.2,1.9,1.8,.55,2.25,2.05,2.65,1.1].entries())assert.ok(Math.abs(curve[i]-want)<.06,'Density of '+sections[i].name+' '+curve[i])
+ for(const [i,want] of [1.2,1.9,1.8,.55,2.2,2.05,2.6,1.1].entries())assert.ok(Math.abs(curve[i]-want)<.06,'Density of '+sections[i].name+' '+curve[i])
  assert.ok(rate(full,112,128)<1.7&&rate(full,128,144)>2.2&&rate(full,144,160)>3,'The climb keeps climbing')
+ // A half beat follows its own beat, so nobody has to land on one cold.
+ for(const n of full)if(n.b%1&&n.b<242)assert.ok(full.some(m=>!m.mash&&m.b<=n.b-.5&&m.b+m.len===n.b-.5),'Stray half beat '+n.b)
+ // Hits follow the tune instead of repeating one pitch.
+ assert.ok(full.filter((n,i)=>i&&n.tone===full[i-1].tone).length===0&&new Set(full.map(n=>n.tone)).size===5)
  // From the third act on, no bar repeats the one before it.
  const bar=b=>full.filter(n=>n.b>=b&&n.b<b+4).map(n=>[n.b-b,n.len,n.mash].join()).join(' ')
  for(let b=68;b<228;b+=4)assert.notEqual(bar(b),bar(b-4),'Bar repeats at '+b)
@@ -77,7 +81,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  assert.equal(run.rings.length,full.length,'Every note shows its ring')
  const tight=run.rings.filter(([,l,r,t,b])=>l<8||r>712||t<130||b>1190)
  assert.deepEqual(tight,[],'Target ring leaves the play area')
- assert.deepEqual(await read().then(r=>[r.score,r.combo,r.streak,r.strays,r.tier]),[maximum(full),192,192,0,3])
+ assert.deepEqual(await read().then(r=>[r.score,r.combo,r.streak,r.strays,r.tier]),[maximum(full),190,190,0,3])
  const pulses=await p.evaluate(()=>window.pulses)
  const holds=full.filter(n=>n.len&&!n.mash),charges=full.filter(n=>n.mash)
  assert.equal(pulses.filter(p=>p===19).length,holds.reduce((sum,n)=>sum+n.len-1,0),'One pulse per inner beat')
@@ -86,10 +90,10 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await finish()
  assert.equal((await read()).state,'end')
  assert.equal(await p.textContent('h1'),'全完美')
- assert.equal(await p.locator('#plot .perfect').count(),192)
+ assert.equal(await p.locator('#plot .perfect').count(),190)
  assert.equal(await p.locator('#acts .full').count(),8)
  assert.match(await p.textContent('#best'),/新纪录/)
- assert.equal(await p.evaluate(()=>localStorage.sfBest3),String(maximum(full)))
+ assert.equal(await p.evaluate(()=>localStorage.sfBest4),String(maximum(full)))
 
  // ---- Lighting follows the arrangement, not the player ----
  await go()
@@ -154,7 +158,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   const out=[-.15,-.08,0,.08,.15].map((late,i)=>{
    const n=qa.notes[8+3*i];qa.step(n.s-.2);heard.length=pulses.length=0
    qa.step(n.s+late);qa.down('a');qa.release('a')
-   const landed=qa.dance(n.s+late+.045)
+   const landed={jump:Math.min(...Array.from({length:31},(_,ms)=>qa.dance(n.s+late+ms/1000).jump))}
    return [heard.length>0&&heard[0]===0,pulses.length,late>0||landed.jump<.02,qa.read().state]
   })
   AudioBufferSourceNode.prototype.start=start
@@ -186,7 +190,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.evaluate(()=>{const i=document.querySelectorAll('#panel input')[1];i.value=0;i.dispatchEvent(new Event('input',{bubbles:true}))})
 
  // ---- Practice: each section starts just ahead of its first note ----
- const best=await p.evaluate(()=>localStorage.sfBest3)
+ const best=await p.evaluate(()=>localStorage.sfBest4)
  await home()
  for(const [i,s] of sections.entries()){
   await p.click('[data-practice]');await p.click('[data-part="'+i+'"]')
@@ -199,14 +203,14 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   const end=await read();assert.deepEqual([end.state,end.score,end.acc],['end',maximum(own),1])
   await home()
  }
- assert.equal(await p.evaluate(()=>localStorage.sfBest3),best)
+ assert.equal(await p.evaluate(()=>localStorage.sfBest4),best)
  await p.click('[data-practice]');await p.click('[data-part="-1"]')
  // ---- Easy keeps its own record ----
  await p.click('[data-level=easy]');assert.match(await p.textContent('#best'),/000000/)
  await go();await play();await finish()
  assert.equal((await read()).score,maximum(easy))
- assert.equal(await p.evaluate(()=>localStorage.sfBest3Easy),String(maximum(easy)))
- assert.equal(await p.evaluate(()=>localStorage.sfBest3),best)
+ assert.equal(await p.evaluate(()=>localStorage.sfBest4Easy),String(maximum(easy)))
+ assert.equal(await p.evaluate(()=>localStorage.sfBest4),best)
  // ---- Touch, keyboard, reduced motion ----
  await home();await p.click('[data-level=full]');await go()
  await p.evaluate(()=>qa.seek(qa.notes[0].s));await p.keyboard.press('Space');assert.equal((await read()).combo,1)

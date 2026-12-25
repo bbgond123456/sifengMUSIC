@@ -1,4 +1,5 @@
 import beats from './beats.json' with {type:'json'}
+import tune from './tune.json' with {type:'json'}
 
 // 244 measured beats. The recording speeds up from 128 to 130.7 BPM, so
 // every beat keeps its own time and half beats interpolate between them.
@@ -34,7 +35,8 @@ export const sections=[
 ]
 export const sectionAt=b=>{let i=0;while(sections[i+1]?.b<=b)i++;return i}
 
-// The whole chart is written by hand against the measured accents.
+// The whole chart is written by hand against the measured accents. A half beat
+// always follows its beat: landing on one out of nowhere feels like drifting.
 //   b            tap              [b, n]        hold for n beats
 //   mash(b,n,k)  k taps in n beats, at any speed
 const mash=(b,len,need)=>({b,len,need,mash:true})
@@ -51,16 +53,16 @@ const phrases=[
  // 静场: room to breathe, on two long bridges.
  96,[98,4],104,[106,4],
  // 盘旋: thin at first, denser every four bars, up to the long charge.
- 112,114,115,           116,117,119,            120,[122,1],           124,125,126,127.5,
- 128,129,130,131,       mash(132,2,5),135,      136,137,[138,1],       140,141,141.5,143,
- 144,145,145.5,146,147, 148,149,149.5,150,  152,152.5,153,154,154.5,155,
+ 112,114,115,           116,117,119,            120,[122,1],           124,125,126,127,
+ 128,129,129.5,131,       mash(132,2,5),135,      136,137,[138,1],       141,141.5,142,143,
+ 144,145,145.5,146,147, 148,149,149.5,150,  152,152.5,153,154,155,
  // Everything stops for beats 161 to 163. The dancer hangs in the dark.
  mash(156,4,10),
  // 升天: the drop is a leap.
- 164,166,167,       168,169,170.5,171,      [172,2],175,175.5,     176,177,177.5,178.5,
+ 164,166,167,       168,169,170,171,      [172,2],175,175.5,     176,177,177.5,179,
  180,182,183,183.5, 184,184.5,185,186,187,  [188,1],190,190.5,191, 192,193,194,
  // 天光: all of it together.
- 196,197.5,198,199,     200,201,201.5,202,203,  204,205,205.5,206,207,207.5, 208,209,209.5,[210,1],
+ 196,197,198,199,     200,200.5,201,201.5,202,  204,205,205.5,206,207, 208,209,209.5,[210,1],
  212,213,213.5,214, mash(216,2,5),219,219.5, 220,221,222,222.5,223, 224,224.5,225,226,
  // 谢幕
  228,229,[230,4],236,237,[238,4],242.5,243
@@ -73,6 +75,12 @@ export function chart({easy=false,from=0,to=Infinity}={}){
    if(n.mash){note.hits=0;if(easy)note.need=Math.ceil(n.need*.6)}
    return note
   })
+ // Tune every hit to the song. When a note would repeat, take the runner-up.
+ let last=-1
+ for(const n of notes){
+  const i=2*Math.floor(n.b),first=+tune[i],second=+tune[i+1]
+  last=n.tone=first===last?second:first
+ }
  // Number the taps inside each run of half beats, for the cue dots.
  const plain=n=>n&&!n.len
  for(let i=0;i<notes.length;){
