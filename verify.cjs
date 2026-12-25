@@ -161,6 +161,23 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   return out
  })
  assert.deepEqual(answers,Array(5).fill([true,1,true,'play']),'Sound, motor and landing follow the finger')
+ // ---- The dancer leaves with the finger, and the choreography never runs backwards ----
+ await finish();await go()
+ const leaps=await p.evaluate(()=>[[16,-.1,1],[18,0,0],[20,-.06,0],[24,-.06,1],[32,-.12,0],[36,0,1],[48,-.06,0]].map(([b,early,hold])=>{
+  const n=qa.notes.find(n=>n.b===b);let t=n.s+early
+  if(hold){qa.step(n.s);qa.down('a');t=n.end+early;qa.step(t+.0001)}else{qa.step(t);qa.down('a')}
+  qa.release('a')
+  let last=qa.dance(t).b,landed=0,off=null,back=0
+  for(let k=1;k<400&&off===null;k++){
+   const m=qa.dance(t+k/1000)
+   if(m.b<last-1e-9)back++
+   last=m.b
+   if(m.jump<.03)landed=k
+   else if(landed&&m.jump>.15)off=k
+  }
+  return [n.grade,off,back]
+ }))
+ for(const [grade,off,back] of leaps)assert.ok(grade&&off&&off<85&&!back,'Takeoff '+JSON.stringify(leaps))
  // A consistently late run keeps the combo and proposes an offset.
  await finish();await go();await play(95);await finish()
  assert.equal(await p.textContent('h1'),'全连击')

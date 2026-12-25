@@ -96,7 +96,7 @@ function inputTime(event){
  return delay>0&&delay<=1000*queueSec+1e-5?now-delay/1000:now
 }
 const points=value=>String(value).padStart(6,'0')
-const perfectSec=.085,windowSec=.16,epsilon=1e-8,launchPhase=.22,releaseWindow=.14
+const perfectSec=.085,windowSec=.16,epsilon=1e-8,launchPhase=.03,releaseWindow=.14
 const canRelease=(n,s)=>s>=n.end-releaseWindow-epsilon
 const timing=err=>Math.abs(err)<.022?'正中':(err<0?'早 ':'晚 ')+Math.round(Math.abs(err)*1000)+' ms'
 function results(){
@@ -215,6 +215,23 @@ function recoil(force){
 }
 // Judgement belongs to the press. Weight, light and hit-stop belong to contact.
 // Keep both clocks in song seconds so a pause also freezes queued impacts.
+// Every touch leaves a mark under the finger, whatever the game makes of it.
+const touches=[]
+function mark(event){
+ if(!event?.clientX&&!event?.clientY)return null
+ const box=main.getBoundingClientRect()
+ const t={x:(event.clientX-box.left)/box.width*720,y:(event.clientY-box.top)/box.height*1280,s:time(),c:white}
+ touches.push(t);if(touches.length>6)touches.shift()
+ return t
+}
+function drawTouches(sec){
+ for(const {x,y,s,c} of touches){
+  const k=(sec-s)/.24;if(!(k>=0&&k<1))continue
+  ctx.save();ctx.globalAlpha=(1-k)**1.5
+  if(k<.35){ctx.globalAlpha*=.55;ctx.beginPath();ctx.arc(x,y,46,0,TAU);ctx.fillStyle=c;ctx.fill();ctx.globalAlpha=(1-k)**1.5}
+  ctx.beginPath();ctx.arc(x,y,46+74*(1-(1-k)**3),0,TAU);ctx.lineWidth=9*(1-k)+2;ctx.strokeStyle=c;ctx.stroke();ctx.restore()
+ }
+}
 // Everything answers the press at once: sound, motor, light, and the dancer,
 // who is slammed onto the record if the hand was early. Nothing here may wait
 // for the beat, or be dropped because the speaker is slow.
@@ -224,9 +241,9 @@ function punch(n,input,release=false){
  const perfect=(n.grade??n.q)===1
  const strength=(release?1:Math.max(.74,Math.min(1,weight(beat)*1.1)))*(perfect?1:.8)
  const nextTime=n.len&&!release?n.end:notes[cursor+1]?.s??(due+1)
- const event={input,s,due,lead:Math.max(0,due-s),beat,bridge:!!n.len,release,perfect,strength,accent,late:s-due,
+ const event={input,s,due,nextTime,from:danceTime(s),lead:Math.max(0,due-s),beat,bridge:!!n.len,release,perfect,strength,accent,late:s-due,
   // The dancer may be off the ground already. Only the springs care.
-  departed:s-due>launchPhase*(nextTime-due),
+  departed:s-due>.22*(nextTime-due),
   life:Math.min(.38,Math.max(.14,(nextTime-s)*.78))}
  pressAt=input
  bursts.push(event)
@@ -320,7 +337,7 @@ async function start(withOpening=false){
  opening=withOpening
  if(opening)openingBuffer??=await ac.decodeAudioData(Uint8Array.from(atob('OPENDATA'),c=>c.charCodeAt(0)).buffer)
 
- notes=setRange();setStage();bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=mashAt=-100;keys.clear()
+ notes=setRange();setStage();touches.length=0;bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=mashAt=-100;keys.clear()
  bus.gain.value=muted?0:1;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.9;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=startAt
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
@@ -439,11 +456,12 @@ function down(key,event){
  if(event&&!manual&&event.timeStamp<inputSince)return
  // iOS can suspend the audio behind our back, after a call for instance.
  if(!manual&&ac.state!=='running')ac.resume()
- const s=inputTime(event);advance(s);if(state!='play')return
+ const touch=mark(event),s=inputTime(event);advance(s);if(state!='play')return
  keys.add(key)
  if(holding)return
  let n=notes[cursor]
- if(!n||s<notes[0].s-.24)return
+ // Warming up before the first note costs nothing, but it is heard.
+ if(!n||s<notes[0].s-.24){play('half',.22);return}
  // Half-beats overlap by about 86 ms. A tie still belongs to the earlier note.
  const next=notes[cursor+1]
  if(next&&s>=next.s-windowSec-epsilon&&s>(n.s+next.s)/2+epsilon){
@@ -451,7 +469,7 @@ function down(key,event){
  }
  if(charging(s)===n){
   if(s>=n.end)return
-  n.hits++;mashAt=s;pressAt=s
+  n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=orange
   const k=min(1,n.hits/n.need)
   if(n.hits<=n.need){play(n.hits===n.need?'ding':'half',.34+.2*k,n.hits===n.need?1:.8+.7*k);vibrate(n.hits===n.need?[30,14,24]:12);recoil(.22+.4*k)}
   return
@@ -459,12 +477,13 @@ function down(key,event){
  const d=s-n.s
  if(d< -windowSec-epsilon){
   const before=notes[cursor-1]
-  if(before?.mash&&s<before.end+.4)return
+  if(before?.mash&&s<before.end+.4){play('half',.22);return}
   // Debounce extra fingers and never punish a single late press twice.
   if(s-pressAt<.10||s-fxAt<.105)return
-  strays++;combo=streak=0;stamp=fxAt=s;msg='空按';sub='等进圈';play('miss',.32);return
+  strays++;combo=streak=0;if(touch)touch.c='#ff7974';stamp=fxAt=s;msg='空按';sub='等进圈';play('miss',.32);return
  }
 
+ if(touch)touch.c=lime
  n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
  if(n.len){holding=n;n.id=key;n.q=q;n.double=n.len>1&&q===1&&streak>=3;n.inner=1;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
  else judge(n,q,s)
@@ -980,6 +999,16 @@ function impact(s,cycle){
   ctx.beginPath();discPath(v,.70*padAt(p.beat).p.scale.x);ctx.fillStyle=white;ctx.fill();ctx.restore()
  }
  ellipse(x,y,64+(p.release?190:big?165:125)*h*amp,k<.35?white:c,(big?15:11)*(1-k)+1,.46)
+ if(p.release&&age<.2&&flash>0&&!reducedMotion.matches){
+  // Streaks shoot up with the dancer.
+  const t=age/.2
+  ctx.save();ctx.globalAlpha=min(1,1.4*flash)*(1-t)**1.4;ctx.fillStyle=lime
+  for(let j=0;j<7;j++){
+   const sx=x+(j-3)*34,top=y-60-(330+70*sin(j*2.4))*(1-(1-t)**3),len=(150+30*(j%3))*(1-t)
+   ctx.beginPath();ctx.moveTo(sx-4,top+len);ctx.lineTo(sx,top);ctx.lineTo(sx+4,top+len);ctx.fill()
+  }
+  ctx.restore()
+ }
  // A delayed fan of sharp glints erupts at the rim. Keep its centre
  // open for the shoe, and use the actual radius on half-beat records.
  const size=padAt(p.beat).p.scale.x
@@ -1006,7 +1035,9 @@ function impact(s,cycle){
 }
 
 
-// Poses describe the travel between contacts. The first quarter accepts weight.
+// Poses describe the travel between contacts. Their first quarter accepts
+// weight. Rush through it, so the legs push while the body is leaving.
+const takeoff=u=>u<.09?.22*u/.09:.22+.78*(u-.09)/.91
 // Rise quickly, float at the top, then drop onto the beat.
 const float=t=>t<.46?1-(1-t/.46)**2:1-((t-.46)/.54)**2.7
 // Long leaps hold the split at the apex instead of playing it in slow motion.
@@ -1029,9 +1060,11 @@ function motion(b,cycle){
   const turns=a.mash?a.len:max(1,a.len/2),v=u*turns
   return {pos:loc(0),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,angle:.08}
  }
- const ground=a.step.hang?.12:launchPhase
- const t=cl((u-ground)/(1-ground)),travel=smooth(t),jump=float(t)
+ const ground=launchPhase
+ const t=cl((u-ground)/(1-ground)),travel=.5*smooth(t)+.5*sin(PI*t/2),jump=float(t)
  let {clip,lift,hang}=a.step
+ // Letting go of a bridge is a slingshot.
+ if(a.tail&&launch?.grade)lift*=1.18
  if(clip===10&&run>=3){clip=11;lift=.94}
  let pos=loc(a.b-cycle).lerp(loc(d.b-cycle),travel)
  // Blend in the earned extension only once the takeoff has been judged.
@@ -1041,26 +1074,33 @@ function motion(b,cycle){
  // Keep an unbroken arm phrase over both half-beat jumps. The
  // first half gathers at the ear, the second flicks the hand overhead.
  const listen=span<.8?a.listen??d.listen:undefined
- return {pos,pose:listen!==undefined?listen+b-floor(a.b):clip+(hang?split(u):u),jump,angle:.08}
+ return {pos,pose:listen!==undefined?listen+b-floor(a.b):clip+(hang?split(u):takeoff(u)),jump,angle:.08}
 }
-// Only the choreography clock is bent. An early press throws the dancer onto
-// the record within 40 ms and holds him there until the beat. A press on the
-// beat stops him for a moment. Song, input and timing rings never move.
+// Only the choreography clock is bent. Song, input and timing rings never move.
+// The body obeys the finger: down onto the record within 25 ms, one frame of
+// stop to feel the weight, then straight into the next leap. It never waits for
+// the beat. What an early press gains is spread over the flight, so the next
+// landing is still exactly on time.
+const slamSec=.025,stopSec=.016
 function danceTime(sec){
  const act=contactAt(sec)
- if(!act||reducedMotion.matches)return sec
- if(sec<act.due)return min(act.due,sec+act.lead*min(1,(sec-act.s)/.04))
- const age=sec-max(act.s,act.due),stop=.045-act.lead
- if(act.late>.035||stop<=0||age>=.155)return sec
- return sec-min(stop,age)*(1-smooth((age-stop)/.11))
+ if(!act||reducedMotion.matches||sec>=act.nextTime)return sec
+ // A late press finds the dancer in the air already.
+ if(act.late>.035)return sec
+ const ground=Math.max(act.due,act.from),slam=act.lead>0?slamSec:0,age=sec-act.s
+ if(age<slam)return act.from+(ground-act.from)*age/slam
+ const go=slam+stopSec
+ if(age<go)return ground
+ return ground+(act.nextTime-ground)*(age-go)/(act.nextTime-act.s-go)
 }
 function spring(event,sec){
  if(!event)return 0
  const age=sec-event.s
  if(age<0||age>=.185)return 0
- const press=1-smooth((age-.035)/.078)
- const rebound=sin(PI*cl((age-.089)/.096))
- return event.strength*(.09*rebound-.25*press)
+ // A trampoline: down for a frame, then it throws.
+ const press=1-smooth((age-.012)/.045)
+ const rebound=sin(PI*cl((age-.045)/.12))
+ return event.strength*((event.release?.17:.12)*rebound-.22*press)
 }
 function padPos(b,cycle,sec){
  const p=loc(b-cycle)
@@ -1145,9 +1185,10 @@ function frame(sec,ms,previewAge){
  actor.position.y+=.018+(act?.departed?0:(1-m.jump)*spring(act,sec))
  actor.rotation.set(0,m.angle+yaw-.19*wobble,.23*wobble)
  actor.scale.setScalar(1.11)
- // Knees give on every contact, however early or late the press was.
+ // Knees give for a frame, then the body stretches into the leap. This happens
+ // on every contact, however early or late the press was.
  if(act&&age<.3&&!reducedMotion.matches){
-  const squash=.17*act.strength*(1-.7*m.jump)*Math.exp(-13*age)*cos(age*34)
+  const squash=(act.release?.23:.17)*act.strength*Math.exp(-11*age)*cos(age*58)
   actor.scale.y*=1-squash;actor.scale.x*=1+.55*squash;actor.scale.z*=1+.55*squash
  }
  // Thrown down from the opening onto the first record.
@@ -1240,7 +1281,7 @@ function frame(sec,ms,previewAge){
   discPath(pad.p.position,.68*pad.p.scale.x)
   ctx.clip('evenodd')
  }
- impact(sec,cycle)
+ impact(sec,cycle);drawTouches(sec)
  ctx.restore()
  // Keep the release cue at the supporting foot. Use the same threshold
  // as input handling so a displayed release is always accepted.
