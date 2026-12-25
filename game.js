@@ -1135,15 +1135,16 @@ const takeoff=u=>u<.09?.22*u/.09:.22+.78*(u-.09)/.91
 // three frames, gives for two, and is off again. If the press never comes he
 // flies on to the following record without touching this one. Bridges are the
 // exception: he lands on a frenzy and leaves every bridge by himself.
-const dropSec=.045,dwellSec=.035
+// One curve carries the whole flight: the knees give, he pushes off, slows into
+// the top, then glides a little lower until the finger calls him down. Height,
+// path and pose all start and end their phases without a step in speed.
+const dropSec=.045
 let moves=[]
 function land(beat,s){
  const from=phaseAt(s),i=layout.findIndex(n=>n.b===beat)
  // A snapshot of a snapshot is only needed while that landing is under way.
- if(s-from.t>dropSec+dwellSec)from.from=null
+ if(from.hit?s-from.t>dropSec:s-from.t>.25)from.from=null
  const height=body(s,toBeat(s)).height||0
- // Off a bridge there is no fall to absorb, only the throw.
- from.soft=height<=.15
  // At the very end of a bridge he may have left already.
  moves.push(from.i===i&&from.hit?{i,t:from.t,hit:true,from:null}:{i,t:s,hit:true,from});if(moves.length>12)moves.shift()
  return height
@@ -1151,13 +1152,15 @@ function land(beat,s){
 // Which record he last left, when, and whether he touched it.
 function phaseAt(sec){
  const r=moves.findLast(m=>m.t<=sec)
- let i=r?r.i:0,t=r?r.t:layout[0].s,hit=true,from=r?r.from:null
+ let i=r?r.i:0,t=r?r.t:layout[0].s,hit=true,from=r?r.from:null,air=i
  for(let d;(d=layout[i+1]);){
   const auto=d.tail||d.mash,limit=auto?d.s:d.s+windowSec
   if(auto?sec<limit-epsilon:sec<=limit+epsilon)break
-  i++;t=limit;hit=!!auto;from=null
+  // Past a missed record he keeps the shape he already holds in the air.
+  from=auto?null:{i,t,hit,from:hit?null:from,air,sec:limit}
+  i++;t=limit;hit=!!auto;if(hit)air=i
  }
- return {i,t,hit,from,sec}
+ return {i,t,hit,from,air,sec}
 }
 function leapOf(i){
  const a=layout[i],launch=notes[a.source],run=launch?.streak||0
@@ -1169,14 +1172,20 @@ function leapOf(i){
  // Stay clear of the banner that announces a frenzy.
  return {clip,hang,lift:min(lift,layout[i+1]?.mash?1.35:hang?2.5:2.1)}
 }
+// Runs on past 1 without a jolt and comes to rest soon after.
+const coast=u=>u<=1?u:1+.15*(1-Math.exp((1-u)/.15))
+// A push-off: no speed at the ground, none at the top.
+const push=x=>1-(1-cl(x)**1.45)**2.7
 function body(sec,cycle){
  const last=layout.at(-1)
  if(sec<layout[0].s){const b=toBeat(sec);return {pos:loc(firstBeat-1-cycle),pose:5+smooth((b-firstBeat+5.8)/4.8),jump:0,height:0,beat:b,angle:.08}}
  return settle(phaseAt(sec),cycle)
 }
 function settle(q,cycle){
- const {i,t,hit,from,sec}=q,a=layout[i],d=layout[i+1],launch=notes[a.source]
- const age=sec-t,drop=hit&&from?dropSec:0,go=t+drop+(drop&&!from.soft?dwellSec:0)
+ const {i,t,hit,from,air,sec}=q,a=layout[i],d=layout[i+1],launch=notes[a.source]
+ const age=sec-t,drop=hit&&from?dropSec:0,go=t+drop
+ // Where a missed record left him. It has faded out before the next one.
+ const h0=!hit&&from&&age<.25?settle({...from,from:null},cycle).height||0:0
  let m
  if(!d){
   // Curtain: one last leap, and he keeps rising.
@@ -1193,21 +1202,25 @@ function settle(q,cycle){
   const start=t+drop,u=cl((sec-start)/max(.05,d.s-start)),turns=a.mash?a.len:max(1,a.len/2),v=u*turns
   m={pos:loc(a.b+a.len*u-cycle),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,height:0,beat:a.b+a.len*u}
   // A bridge that was not caught still takes his weight, but softly.
-  if(!hit){m.height=.9*leapOf(i-1).lift*(1-smooth(age/.22));m.pos.y+=m.height}
+  if(!hit){m.height=h0*(1-smooth(age/.22));m.pos.y+=m.height}
  }else{
-  const {clip,lift,hang}=leapOf(i),tau=max(0,sec-go),length=max(.05,d.s-go),u=cl(tau/length)
-  // Up fast, then hang. The record arrives underneath well before the beat.
-  const rise=1-(1-min(1,tau/min(.27,.46*length)))**2.3,over=cl(u/.86)
-  let height=hit?lift*rise:.9*leapOf(i-1).lift*(1-smooth(u/.4))+lift*smooth(u/.4)
-  height*=1-.1*smooth((u-.6)/.4)
-  if(u>=1)height+=.025*sin((sec-d.s)*24)
+  const {lift,hang}=leapOf(i),clip=leapOf(air).clip,length=max(.05,d.s-go),u=max(0,sec-go)/length,ue=coast(u)
+  // Up within a third of a second, then a slow glide that is still under way
+  // when the beat arrives.
+  const top=min(.58,.31/length),rise=push(u/top),glide=1-.2*(max(0,ue-top)/(1-top))**2
+  let height=lift*glide*(hit?rise:1)
+  if(!hit)height=h0+(height-h0)*smooth(age/.25)
   // Nobody presses for a frenzy, so he comes down for it on his own.
-  if(d.mash)height*=1-cl((u-.8)/.2)**1.7
-  const pos=loc(a.b-cycle).lerp(loc(d.b-cycle),.5*smooth(over)+.5*sin(PI*over/2)),foot=pos.clone(),jump=cl(height/lift)
+  if(d.mash)height*=1-cl((u-.68)/.32)**2
+  // Ahead of the record he left, and back in step with the next one. Past its
+  // beat he simply rides along with it.
+  const q0=a.b-toBeat(go),span=d.b-toBeat(go),x=min(1,u),lead=hit?min(.95*span,1.9):-span
+  const along=u>=1?d.b-toBeat(sec):q0*(1+2*x)*(1-x)**2+lead*x*(1-x)**2+span*x*x*(1-x)
+  const pos=loc(along+toBeat(sec)-cycle),foot=pos.clone(),jump=cl(height/1.5)
   pos.y+=height;pos.x+=.075*jump
-  // Hold the open shape of the leap. Legs only gather once he drops.
-  const p=hang?(u<.3?.5*smooth(u/.3):.5+.04*sin(PI*(u-.3)/.7)):!hit?.36+.26*u:u<.09?.22*u/.09:.22+.4*(1-(1-(u-.09)/.91)**1.6)
-  m={pos,foot,pose:clip+p,jump,height,beat:a.b+(d.b-a.b)*u}
+  // The legs open with the push and only gather once he drops.
+  const airborne=leapOf(air).hang,shape=air===i?.5*rise+(hang?.04*sin(PI*x):.12*ue*ue):airborne?.5:.5+.12*1.15**2
+  m={pos,foot,pose:clip+shape,jump,height,beat:a.b+(d.b-a.b)*x}
  }
  if(drop&&age<drop){
   // From wherever he was, straight down onto the record under the finger.
@@ -1319,9 +1332,9 @@ function frame(sec,ms,previewAge){
  // Knees give for a frame, then the body stretches into the leap. This happens
  // on every contact, however early or late the press was.
  const since=act?sec-act.at:9
- if(since<0&&act.height>.15&&!reducedMotion.matches)actor.scale.y*=1.13
- if(since>=0&&since<.3&&!reducedMotion.matches){
-  const squash=(act.release?.24:.25)*act.strength*Math.exp(-11*since)*cos(since*44)
+ if(since<0&&act.height>.15&&!reducedMotion.matches)actor.scale.y*=1+.13*smooth(1+since/dropSec)
+ if(since>=0&&since<.4&&!reducedMotion.matches){
+  const squash=(act.release?.24:.25)*act.strength*Math.exp(-15*since)*cos(since*27)
   actor.scale.y*=1-squash;actor.scale.x*=1+.55*squash;actor.scale.z*=1+.55*squash
  }
  // Thrown down from the opening onto the first record.
@@ -1650,7 +1663,7 @@ function tick(ms){
 let manual=false
 if(location.hash.startsWith('#qa'))window.qa={opening:()=>start(true),shown:()=>shown,read:()=>({state,opening,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const m=body(s,min(lastBeat,max(firstBeat-1,toBeat(s))))
   const event=contactAt(s)
-  return {b:m.beat,pose:m.pose,jump:m.jump,height:m.height,contact:event?.beat,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
+  return {b:m.beat,pose:m.pose,jump:m.jump,height:m.height,x:m.pos.x,z:m.pos.z,contact:event?.beat,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  toSec,toBeat,step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
 prime()
 requestAnimationFrame(tick)

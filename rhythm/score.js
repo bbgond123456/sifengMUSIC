@@ -36,7 +36,9 @@ export const sections=[
 export const sectionAt=b=>{let i=0;while(sections[i+1]?.b<=b)i++;return i}
 
 // The whole chart is written by hand against the measured accents. Every press
-// falls on a beat. Where the drums run, the player simply taps at will.
+// falls on a beat that can be heard; beats where the recording has nothing to
+// answer the finger (16, 24, 104, 168, 203, 205, 207, 229, 238) stay empty.
+// Where the drums run, the player simply taps at will.
 //   b            tap              [b, n]        hold for n beats
 //   mash(b,n,k)  as many taps as possible in n beats, k of them for a Perfect
 // A frenzy always leaves a free beat before the next note.
@@ -44,29 +46,29 @@ const mash=(b,len=2,need=4)=>({b,len,need,mash:true})
 const phrases=[
  // 侧耳: two-beat steps teach the ring, one bridge teaches the hold. Beats 30
  // and 31 drop out of the recording, so one long leap opens the chorus.
- 0,2,4,6,[8,2],12,14,15,[16,1],18,19,20,21,22,[24,2],27,28,29,
+ 0,2,4,6,[8,2],12,14,[15,2],18,19,20,21,[22,4],27,28,29,
  // 入场
  32,33,34,35,           [36,1],mash(38),        41,42,43,              [44,2],47,
- mash(48),51,           [52,1],54,55,           [56,2],59,             60,61,62,
+ mash(48),51,           [52,1],54,55,           [56,2],59,             60,61,62,63,
  // 霓虹
  64,65,66,              68,69,70,71,            72,73,74,              mash(76),
- 80,82,                 84,85,87,               [88,1],90,91,          92,93,94,
+ 80,82,                 84,85,86,87,            [88,1],90,91,          92,93,94,
  // 静场: room to breathe, on two long bridges.
- 96,[98,4],104,[106,4],
+ 96,[98,4],103,[106,4],111,
  // 盘旋: thin at first, denser every four bars, up to the long frenzy.
- 112,114,115,           116,117,119,            120,[122,1],           124,125,126,127,
+ 112,114,115,           116,117,119,            120,121,[122,1],       124,125,126,127,
  128,129,131,           mash(132),135,          136,137,[138,1],       141,142,143,
- 144,145,146,147,       mash(148),151,          152,153,154,
+ 144,145,146,147,       mash(148),151,          152,153,154,155,
  // Everything stops for beats 161 to 163. The dancer hangs in the dark.
  mash(156,4,8),
  // 升天: the drop is a leap.
- 164,166,167,           168,169,170,171,        [172,2],175,           176,177,179,
- mash(180),183,         184,185,186,187,        [188,1],190,191,       192,193,194,
+ 164,166,167,           169,170,171,            [172,2],175,           176,177,179,
+ mash(180),183,         184,185,186,187,        [188,1],190,191,       192,193,194,195,
  // 天光: all of it together.
- 196,197,198,199,       mash(200),203,          204,205,206,207,       208,209,[210,1],
- 212,213,214,           mash(216),219,          220,221,222,223,       mash(224),
+ 196,198,199,           mash(200),              204,206,               208,209,[210,1],
+ 212,213,214,215,       mash(216),219,          220,221,222,223,       mash(224),
  // 谢幕
- 228,229,[230,4],236,237,[238,4],243
+ 228,[230,4],235,236,[237,4],242,243
 ].map(x=>Array.isArray(x)?{b:x[0],len:x[1]}:typeof x==='number'?{b:x}:x)
 // easy keeps every bridge and frenzy, halves the targets, and lifts every other
 // step out of a walk, so most taps are two beats apart.

@@ -12,12 +12,13 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  }
  assert.deepEqual([...new Set(full.filter(n=>n.len).map(n=>n.len))].sort(),[1,2,4])
  assert.ok(full.every(n=>Number.isInteger(n.b)),'Every press falls on a beat')
+ for(const b of [16,24,104,168,203,205,207,229,238])assert.ok(!full.some(n=>n.b===b),'Nothing to hear at beat '+b)
  assert.ok(full.filter(n=>n.mash).every(n=>n.need/(n.end-n.s)<4.6),'A frenzy is reachable with one thumb')
  assert.ok(easy.filter(n=>!n.len).length<.65*full.filter(n=>!n.len).length,'Easy is easier')
  // Difficulty rises, breathes and rises again. Taps per second for each act.
  const rate=(notes,from,to=244)=>notes.filter(n=>n.b>=from&&n.b<to).reduce((sum,n)=>sum+(n.need||1),0)/(toSec(to)-toSec(from))
  const curve=sections.map((s,i)=>rate(full,s.b,sections[i+1]?.b))
- for(const [i,want] of [1.2,1.8,1.67,.54,1.92,1.84,2.18,.95].entries())assert.ok(Math.abs(curve[i]-want)<.06,'Density of '+sections[i].name+' '+curve[i])
+ for(const [i,want] of [1.07,1.87,1.74,.68,2.01,1.84,1.97,.95].entries())assert.ok(Math.abs(curve[i]-want)<.06,'Density of '+sections[i].name+' '+curve[i])
  assert.ok(rate(full,112,128)<rate(full,128,144)&&rate(full,128,144)<rate(full,144,160),'The climb keeps climbing')
  // Hits follow the tune instead of repeating one pitch.
  assert.ok(full.filter((n,i)=>i&&n.tone===full[i-1].tone).length===0&&new Set(full.map(n=>n.tone)).size===5)
@@ -70,8 +71,8 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
     for(let k=1;k<16;k++)visit(n.s+(n.end-n.s)*k/16)
     qa.seek(n.end+.001);continue
    }
-   // He hangs over the record until it is pressed, and is on it 60 ms later.
-   qa.down('a');out.contact.push([n.b,above>.7&&visit(n.s+.06).height<1e-6])
+   // He hangs over the record until it is pressed, and is on it within 46 ms.
+   qa.down('a');out.contact.push([n.b,above>.7&&visit(n.s+.046).height<.01])
    if(n.len)for(let k=1;k<8;k++)visit(n.s+(n.end-n.s)*k/8)
    for(let k=1;k<n.len;k++)qa.step(qa.toSec(n.b+k)+.01)
    qa.step(n.end+.001);qa.release('a')
@@ -114,7 +115,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await go()
  const grades=await p.evaluate(()=>{
   const tap=s=>{qa.step(s);qa.down('a');qa.release('a')},index=b=>qa.notes.findIndex(n=>n.b===b)
-  const timed=[18,19,20,21,22,27,28].map(index),offsets=[-.19,-.105,.105,.19,-.106,.106,.191]
+  const timed=[18,19,20,21,27,28,29].map(index),offsets=[-.19,-.105,.105,.19,-.106,.106,.191]
   timed.forEach((i,k)=>tap(qa.notes[i].s+offsets[k]))
   return timed.map(k=>qa.notes[k].grade)
  })
@@ -174,7 +175,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  assert.deepEqual(answers,Array(5).fill([true,1,true,'play']),'Sound, motor and landing follow the finger')
  // ---- The dancer leaves with the finger, and the choreography never runs backwards ----
  await finish();await go()
- const leaps=await p.evaluate(()=>[[16,-.1,1],[18,0,0],[20,-.06,0],[24,-.06,1],[32,-.12,0],[36,0,1],[54,-.06,0]].map(([b,early,hold])=>{
+ const leaps=await p.evaluate(()=>[[15,-.1,1],[18,0,0],[20,-.06,0],[22,-.06,1],[32,-.12,0],[36,0,1],[54,-.06,0]].map(([b,early,hold])=>{
   const n=qa.notes.find(n=>n.b===b);let t=n.s+early
   if(hold){qa.step(n.s);qa.down('a');t=n.end+early;qa.step(t+.0001)}else{qa.step(t);qa.down('a')}
   qa.release('a')
@@ -184,11 +185,25 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
    if(m.b<last-1e-9)back++
    last=m.b
    if(m.jump<.03)landed=k
-   else if(landed&&m.jump>.15)off=k
+   else if(landed&&m.height>.165)off=k
   }
   return [n.grade,off,back]
  }))
- for(const [grade,off,back] of leaps)assert.ok(grade&&off&&off<115&&!back,'Takeoff '+JSON.stringify(leaps))
+ for(const [grade,off,back] of leaps)assert.ok(grade&&off&&off<105&&!back,'Takeoff '+JSON.stringify(leaps))
+ // The flight is one curve: no jolt in height, path or pose, even across a miss.
+ await finish();await go()
+ const flight=await p.evaluate(()=>{
+  const at=b=>qa.notes.find(n=>n.b===b).s,out=[]
+  for(const [b,next] of [[18,19],[33,34],[69,70],[84,85]]){
+   qa.step(at(b));qa.down('a');qa.release('a')
+   // Leave the next record alone and follow him past it.
+   const t0=at(b)+.09,rows=[];for(let k=0;k<72;k++){const t=t0+k/120;qa.step(t);rows.push(qa.dance(t))}
+   let speed=0,pose=0;for(let k=2;k<rows.length;k++){speed=Math.max(speed,Math.abs(rows[k].height-2*rows[k-1].height+rows[k-2].height)*120);pose=Math.max(pose,Math.abs(rows[k].pose-rows[k-1].pose))}
+   out.push([b,+speed.toFixed(2),+pose.toFixed(3),qa.notes.find(n=>n.b===next).grade])
+  }
+  return out
+ })
+ for(const [,speed,pose] of flight)assert.ok(speed<1.6&&pose<.05,'Flight is smooth '+JSON.stringify(flight))
  // A consistently late run keeps the combo and proposes an offset.
  await finish();await go();await play(120);await finish()
  assert.equal(await p.textContent('h1'),'全连击')

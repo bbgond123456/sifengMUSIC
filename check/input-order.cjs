@@ -82,7 +82,7 @@ function cases(notes){
  for(const ms of [-180,-80,0,80,105,106,180,190,191])for(const d of [8,60,100,150])single('普通拍',4,ms,d)
  single('普通拍',4,80,150,true);single('普通拍',4,150,60,true)
  // 3 粉桥：起拍、桥尾松手
- for(const b of [16,24,172,238]){
+ for(const b of [15,22,172,237]){
   const k=i(b),n=notes[k]
   for(const [ms,d] of [[80,60],[80,150],[150,60]]){
    const at=n.s+ms/1000

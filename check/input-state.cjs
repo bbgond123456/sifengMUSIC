@@ -139,13 +139,13 @@ if(require.main===module)(async()=>{
   const i=at(20),s=notes[i].s,tap=(t,id)=>[['pointerdown',t,id],['pointerup',t+.002,id]],stalls=[[s+.04,s+.14]]
   await one('两根手指相隔 30 ms 按同一拍',i,{events:[...tap(s+.05,7),...tap(s+.08,8)],stalls},1)
   await one('Miss 后立刻补按（+200 ms）只记一次漏拍',i,{events:tap(s+.2,7),stalls:[[s+.18,s+.28]]},0)
-  const k=at(24),n=notes[k]
+  const k=at(22),n=notes[k]
   await one('粉桥自动结算后才松手',k,{events:[['pointerdown',n.s],['pointerup',n.end+.01]],stalls:[[n.end-.03,n.end+.07]]},1)
   await one('粉桥尾两根手指先后松开',k,{events:[['pointerdown',n.s,7],['pointerdown',n.s+.03,8],['pointerup',n.end-.05,8],['pointerup',n.end-.04,7]],stalls:[[n.end-.06,n.end+.04]]},1)
  }
- // 3 暂停与恢复。时间均相对第 20 拍（粉桥为第 24 拍）
+ // 3 暂停与恢复。时间均相对第 20 拍（粉桥为第 22 拍）
  const pause=(label,want,fn,arg)=>p.evaluate(`(${fn})(${JSON.stringify(arg)})`).then(got=>check('暂停恢复',label,got,want))
- const base={i:at(20),s:notes[at(20)].s,j:at(24),t:notes[at(24)].s,e:notes[at(24)].end}
+ const base={i:at(20),s:notes[at(20)].s,j:at(22),t:notes[at(22)].s,e:notes[at(22)].end}
  const pick=(i,g)=>notes.map((_,j)=>j===i?g:undefined)
  // 倒数时的点按还在排队，恢复后才送达。应忽略，随后的真实按键照常判定。
  for(const [label,id] of [['触屏','pointer'],['键盘','key']])await pause(`倒数时点按，恢复 40 ms 后送达，再准点按（${label}）`,{grades:pick(base.i,1),strays:0,combo:1,err:0},async a=>{
