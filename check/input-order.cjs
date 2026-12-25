@@ -67,7 +67,7 @@ function virtualClock(){
 
 const name=g=>g===1?'Perfect':g===.65?'Good':g===0?'Miss':'未判'
 const PRESS=(at,up=.03)=>[['keydown',at],['keyup',at+up]]
-const expected=ms=>Math.abs(ms)<=85?1:Math.abs(ms)<=160?.65:0
+const expected=ms=>Math.abs(ms)<=105?1:Math.abs(ms)<=190?.65:0
 
 function cases(notes){
  const list=[],i=b=>notes.findIndex(n=>n.b===b)
@@ -76,20 +76,11 @@ function cases(notes){
   const k=i(b),n=notes[k],at=n.s+ms/1000
   const ev=touch?[['pointerdown',at],['pointerup',at+.001]]:PRESS(at,.001)
   put(group,`第 ${b} 拍 ${ms>=0?'+':''}${ms} ms，延迟 ${delay} ms${touch?'（触屏）':''}`,{grades:[expected(ms)]},
-   {events:ev,wake:at+delay/1000,focus:[k],from:n.s-.2,until:n.s+.33+Math.max(0,ms+delay-160)/1000})
+   {events:ev,wake:at+delay/1000,focus:[k],from:n.s-.2,until:n.s+.33+Math.max(0,ms+delay-190)/1000})
  }
  // 1 普通拍：窗口边界 × 延迟
- for(const ms of [-150,-80,0,80,85,86,150,160,161])for(const d of [8,60,100,150])single('普通拍',4,ms,d)
+ for(const ms of [-180,-80,0,80,105,106,180,190,191])for(const d of [8,60,100,150])single('普通拍',4,ms,d)
  single('普通拍',4,80,150,true);single('普通拍',4,150,60,true)
- // 2 半拍：前一拍稍晚，后一拍准点。前一拍的按键不能算到后一拍头上
- for(const b of notes.filter((n,i)=>n.b%1&&notes[i-1].b===Math.floor(n.b)).map(n=>Math.floor(n.b)).filter((_,i)=>i%5===0)){
-  const k=i(b),[n,m]=[notes[k],notes[k+1]]
-  for(const [ms,d] of [[80,100],[80,150],[110,100],[140,100]]){
-   const at=n.s+ms/1000
-   put('半拍',`${b} 与 ${b}.5 拍，前拍 +${ms} ms 延迟 ${d} ms，后拍准点`,{grades:[ms<=110?1:.65,1]},
-    {events:PRESS(at,.02),late:PRESS(m.s,.02),wake:at+d/1000,focus:[k,k+1],from:n.s-.2,until:m.s+.33})
-  }
- }
  // 3 粉桥：起拍、桥尾松手
  for(const b of [16,24,172,238]){
   const k=i(b),n=notes[k]
@@ -98,9 +89,9 @@ function cases(notes){
    put('粉桥起拍',`第 ${b} 拍 +${ms} ms，延迟 ${d} ms，按到桥尾`,{grades:[expected(ms)]},
     {events:[['keydown',at]],wake:at+d/1000,focus:[k],from:n.s-.2,until:n.end+.02})
   }
-  for(const [early,d] of [[141,60],[141,150],[150,155],[140,150],[100,150]]){
+  for(const [early,d] of [[181,60],[181,150],[185,155],[180,150],[140,150]]){
    const at=n.end-early/1000
-   put('粉桥松手',`第 ${b} 拍桥尾前 ${early} ms 松手，延迟 ${d} ms`,{grades:[early>140?0:1]},
+   put('粉桥松手',`第 ${b} 拍桥尾前 ${early} ms 松手，延迟 ${d} ms`,{grades:[early>180?0:1]},
     {hold:n.s,events:[['keyup',at]],wake:at+d/1000,focus:[k],from:n.s-.2,until:n.end+.3})
   }
  }
@@ -125,7 +116,7 @@ if(require.main===module)(async()=>{
  await p.addInitScript(virtualClock)
  const run=(c,frames)=>p.evaluate(async([c,frames])=>{
   if(!c.hold&&!c.late)return V.run({...c,frames})
-  // 粉桥松手：先准点按住。半拍：后一拍正常按下。
+  // 粉桥松手：先准点按住。
   await V.start();V.to(c.from);V.tick()
   const base={strays:qa.read().strays,pulses:V.pulses}
   if(c.hold){V.to(c.hold);V.fire('keydown',c.hold);V.tick();V.to(c.events[0][1]-.02);V.tick()}

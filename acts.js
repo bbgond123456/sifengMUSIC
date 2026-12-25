@@ -92,3 +92,33 @@ export function actEffect(ctx,i,age,level){
  }
  ctx.restore()
 }
+
+// The end of a frenzy. Everything scales with the number of taps.
+export function blast(ctx,x,y,age,count,full,level){
+ const life=.95,t=age/life;if(t>=1)return
+ const power=min(1,count/12)
+ ctx.save()
+ if(level>0){
+  ctx.globalAlpha=min(.42,(.16+.26*power)*(.5+level)*exp(-13*age));ctx.fillStyle='#fff3cf';ctx.fillRect(0,0,720,1280)
+  ctx.globalCompositeOperation='lighter';ctx.lineCap='round'
+  for(let j=0;j<2+floor(3*power);j++){
+   const p=(age-.07*j)/.6;if(p<=0||p>=1)continue
+   ctx.globalAlpha=(1-p)**1.5;ctx.strokeStyle=['#fff3b0','#ffb03a','#ff6a2a'][j%3];ctx.lineWidth=(16+16*power)*(1-p)+2
+   ctx.beginPath();ctx.arc(x,y,60+(420+420*power)*out(p),0,TAU);ctx.stroke()
+  }
+  const n=min(64,12+4*count)
+  for(let j=0;j<n;j++){
+   const a=TAU*(j+rnd(j))/n,p=out(age/(.45+.4*rnd(j+5))),d=70+(300+520*power)*p*(.45+.55*rnd(j+9)),s=(9+13*rnd(j+3))*(1-t)
+   ctx.save();ctx.translate(x+d*cos(a),y+d*sin(a)+170*age*age);ctx.rotate(a);ctx.globalAlpha=(1-t)**1.2
+   ctx.fillStyle=['#ffe041','#ff9d35','#fff8e0','#ff4f6d'][j%4];ctx.beginPath();ctx.moveTo(s*2.6,0);ctx.lineTo(0,s*.5);ctx.lineTo(-s*1.6,0);ctx.lineTo(0,-s*.5);ctx.fill();ctx.restore()
+  }
+ }
+ ctx.globalCompositeOperation='source-over'
+ const word=count>=14?'雷霆！':count>=10?'炸裂！':count>=6?'爽！':full?'漂亮！':'再多点！',k=1+1.1*exp(-age*16)
+ ctx.globalAlpha=min(1,age*20)*min(1,(1-t)*4);ctx.translate(360,470);ctx.rotate(-.08);ctx.transform(1,0,-.16,1,0,0);ctx.scale(k,k)
+ ctx.textAlign='center';ctx.lineJoin='round'
+ ctx.font='italic 1000 '+(118+50*power)+'px Arial,sans-serif'
+ ctx.lineWidth=22;ctx.strokeStyle='#1b0716';ctx.strokeText('×'+count,0,0);ctx.fillStyle='#ffe041';ctx.fillText('×'+count,0,0)
+ ctx.font='700 62px Poster,"Microsoft YaHei",sans-serif';ctx.lineWidth=15;ctx.strokeText(word,0,78);ctx.fillStyle='#fff8e4';ctx.fillText(word,0,78)
+ ctx.restore()
+}

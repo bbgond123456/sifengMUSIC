@@ -1,7 +1,7 @@
 import {goldLight} from './gold-light.js'
 import {goldStage} from './stage.js'
 import {createOpening,openingLength} from './intro.js'
-import {actEffect} from './acts.js'
+import {actEffect,blast} from './acts.js'
 import {concertStage} from './concert.js'
 import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
@@ -17,8 +17,8 @@ const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc
 const tiers=[10,50,100]
 let easy=false,practice=-1
 try{easy=localStorage.sfLevel==='easy'}catch{}
-// The 1.4 chart has its own maximum, so records start afresh.
-const bestKey=()=>easy?'sfBest5Easy':'sfBest5'
+// The 1.5 chart has its own maximum, so records start afresh.
+const bestKey=()=>easy?'sfBest6Easy':'sfBest6'
 // Range of the current run in beats, and its clock limits in song seconds.
 let firstBeat=0,lastBeat=lastBeatIndex,startAt=0,limit=songEnd
 function setRange(){
@@ -38,13 +38,38 @@ let score=0,earned=0,best=0,combo=0,holding=null,keys=new Set(),fxAt=-100,pressA
 // Phones start with fewer pixels, no canvas shadows, and no cue under the
 // hit: there, the cue would only expose the latency of the speaker.
 const phone=matchMedia('(pointer: coarse)').matches||location.hash==='#qa-phone'
+function savedVolume(){
+ try{const v=parseFloat(localStorage.sfHitVolume);if(v>=0&&v<=3)return v}catch{}
+ return 1
+}
+// Loudness of the hits, chosen on the front page, while paused, or with the slider.
+const volumes=[['小',.5],['中',1],['大',1.8],['特大',2.8]]
+const volumeRow=()=>'<div id="volume"><span>点击音</span>'+volumes.map(([name,v])=>'<button data-volume="'+v+'" aria-pressed="'+(Math.abs(vol-v)<.01)+'">'+name+'</button>').join('')+'</div>'
+function setVolume(v){
+ vol=v
+ if(drums)drums.gain.value=v
+ try{localStorage.sfHitVolume=v}catch{}
+ for(const b of document.querySelectorAll('[data-volume]'))b.setAttribute('aria-pressed',Math.abs(vol-b.dataset.volume)<.01)
+}
+// The song's own context stays asleep while paused, so listen through another.
+let probe
+function preview(){
+ try{
+  wakeAudio();probe??=new AudioContext({latencyHint:'interactive'});probe.resume()
+  for(const [name,level] of [['drum1',.4],['voice1',.25]]){
+   const x=probe.createBufferSource(),g=probe.createGain()
+   x.buffer=samples[name];g.gain.value=muted?0:level*vol;x.connect(g).connect(probe.destination);x.start()
+  }
+ }catch{}
+}
 // Blurred canvas shadows cost a phone more than the whole 3D scene.
 if(phone)Object.defineProperty(ctx,'shadowBlur',{get:()=>0,set(){}})
-let offset=0,flash=.7,vol=1,guideLevel=phone?0:.2,frozen=0,refresh=true,samples={},sustain=null
+let offset=0,flash=.7,vol=savedVolume(),guideLevel=phone?0:.2,frozen=0,refresh=true,samples={},sustain=null
 
 let streak=0,missAt=-100
 // Time of the last tap in a charge. Taps just after one ends are free.
-let mashAt=-100
+let mashAt=-100,mashHits=[],boom=null
+const extraTap=80
 const charging=s=>{const n=notes[cursor];return n?.mash&&s>=n.s-windowSec-epsilon?n:null}
 let resumeTimer,remaining=0,newRecord=false,roundOffset=0
 let clockOverride=null
@@ -113,7 +138,12 @@ function inputTime(event){
  return delay>0&&delay<=1000*queueSec+1e-5?now-delay/1000:now
 }
 const points=value=>String(value).padStart(6,'0')
-const perfectSec=.085,windowSec=.16,epsilon=1e-8,launchPhase=.03,releaseWindow=.14
+const epsilon=1e-8,launchPhase=.03
+// Perfect, Good and the earliest release. Beats are .46 s apart, so even the
+// easy windows of two neighbours never touch.
+let perfectSec,windowSec,releaseWindow
+function setWindows(){[perfectSec,windowSec,releaseWindow]=easy?[.135,.22,.22]:[.105,.19,.18]}
+setWindows()
 const canRelease=(n,s)=>s>=n.end-releaseWindow-epsilon
 const timing=err=>Math.abs(err)<.022?'正中':(err<0?'早 ':'晚 ')+Math.round(Math.abs(err)*1000)+' ms'
 function results(){
@@ -335,8 +365,8 @@ function ui(){
   $('#info').innerHTML=menu?
    '<div id="guide"><span><i></i>点按</span><span><i class="long"></i>按住</span><span><i class="mash"></i>狂点</span></div>'+
    '<div id="mode"><button data-level="easy" aria-pressed="'+easy+'">轻松</button><button data-level="full" aria-pressed="'+!easy+'">标准</button>'+
-   '<button data-practice aria-haspopup="true">'+(practice<0?'全曲':sections[practice].name)+' ▾</button></div>':
-   '<b>'+points(score)+' 分　'+combo+' 连击</b><br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')
+   '<button data-practice aria-haspopup="true">'+(practice<0?'全曲':sections[practice].name)+' ▾</button></div>'+volumeRow():
+   '<b>'+points(score)+' 分　'+combo+' 连击</b><br>'+(holding?'倒数时重新按住，接上粉桥':'倒数三拍后继续')+volumeRow()
  }
  $('#again').textContent=end?'回首页':'重新开始'
  $('#parts').hidden=true
@@ -344,25 +374,26 @@ function ui(){
 }
 $('#parts').innerHTML='<b>从哪一段开始</b>'+['全曲',...sections.map(p=>p.name)].map((name,i)=>'<button data-part="'+(i-1)+'">'+name+'</button>').join('')
 $('section').addEventListener('click',e=>{
- const b=e.target.closest('[data-level],[data-practice],[data-part]')
+ const b=e.target.closest('[data-level],[data-practice],[data-part],[data-volume]')
+ if(b?.dataset.volume){
+  setVolume(+b.dataset.volume);preview()
+  const slider=$('#panel input');slider.value=100*vol;slider.previousElementSibling.value=Math.round(100*vol)+'%'
+  return
+ }
  if(!b||state!=='menu')return
  if('practice' in b.dataset){$('#parts').hidden=!$('#parts').hidden;return}
  if(b.dataset.part!==undefined)practice=+b.dataset.part
  else{
-  easy=b.dataset.level==='easy';loadBest()
+  easy=b.dataset.level==='easy';setWindows();loadBest()
   try{localStorage.sfLevel=easy?'easy':'full'}catch{}
  }
  ui()
 })
 const count=q=>notes.filter(n=>n.grade===q).length
 const accuracy=()=>earned/Math.max(1,notes.length+strays)
-let opening=false,openingBuffer,openingSource
-async function start(withOpening=false){
- if(lock)return
- lock=true;$('#parts').hidden=true;$('#go').disabled=true;$('#go').textContent='正在载入音乐…'
- try{
- if(!ac){
-  // Keep the native sample rate: any other one costs Android its fast path.
+function wakeAudio(){
+ if(ac)return
+ // Keep the native sample rate: any other one costs Android its fast path.
  ac=new AudioContext({latencyHint:'interactive'})
  // Play through the silent switch of an iPhone, like any game would.
  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
@@ -373,7 +404,13 @@ async function start(withOpening=false){
  for(let i=0;i<4097;i++){const x=(i-2048)/1024,a=Math.abs(x);curve[i]=Math.sign(x)*(a<.7?a:.7+.28*Math.tanh((a-.7)/.28))}
  clip.curve=curve;pre.gain.value=.5
  track.connect(bus);bus.connect(pre).connect(clip).connect(ac.destination);soundBank()
- }
+}
+let opening=false,openingBuffer,openingSource
+async function start(withOpening=false){
+ if(lock)return
+ lock=true;$('#parts').hidden=true;$('#go').disabled=true;$('#go').textContent='正在载入音乐…'
+ try{
+ wakeAudio()
  // Disconnect scheduled hits from the previous attempt before resuming audio.
  drums?.disconnect();drums=ac.createGain();drums.connect(bus)
  guide?.disconnect();guide=ac.createGain();guide.gain.value=guideLevel;guide.connect(bus)
@@ -382,7 +419,7 @@ async function start(withOpening=false){
  opening=withOpening
  if(opening)openingBuffer??=await ac.decodeAudioData(Uint8Array.from(atob('OPENDATA'),c=>c.charCodeAt(0)).buffer)
 
- notes=setRange();setStage();touches.length=0;bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=mashAt=-100;keys.clear()
+ notes=setRange();setStage();touches.length=0;bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=mashAt=-100;mashHits=[];boom=null;keys.clear()
  bus.gain.value=muted?0:1;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=1.5;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=startAt
  clockSkew=null;lastTick=-1;syncs=0;frames.count=frames.slow=frames.sum=0
@@ -454,7 +491,7 @@ function judge(n,value,s,reason=''){
  n.done=true;n.grade=value;earned+=value
  combo=value?combo+1:0;best=Math.max(best,combo);score+=Math.round(value*(n.len?1500:1000)*(1+Math.min(30,combo)*.01))
  stamp=s;msg=reason||(value===1?'PERFECT':'GOOD')
- sub=n.mash?n.hits+' / '+n.need:value?timing(n.err):''
+ sub=n.mash||!value?'':timing(n.err)
  if(value)punch(n,s,held||!!n.mash)
  else if(!value){play('miss',.25);fxAt=s}
  n.at=s;while(notes[cursor]?.done)cursor++
@@ -472,8 +509,9 @@ function advance(s,cutoff=s){
   const n=notes[cursor]
   if(n.mash){
    if(s<n.end||cutoff<n.end)break
-   judge(n,n.hits>=n.need?1:n.hits>=.6*n.need?.65:0,n.end,'')
-   if(!n.grade){msg='MISS';sub='再快一点'}
+   judge(n,n.hits>=n.need?1:n.hits?.65:0,n.end,'')
+   if(n.grade){boom={s:Math.max(n.end,time()),count:n.hits,full:n.grade===1};msg='';if(n.hits>=6)play('thunder',.02*min(14,n.hits),1.3)}
+   else{msg='MISS';sub='橙色时随便点'}
   }else if(holding){
    // Only releases earlier than the release window could change the grade.
    if(s>=n.end&&cutoff>=n.end-releaseWindow)judge(n,n.q,n.end)
@@ -509,27 +547,30 @@ function down(key,event){
  let n=notes[cursor]
  // Warming up before the first note costs nothing, but it is heard.
  if(!n||s<notes[0].s-.24){play('half',.22);return}
- // Half beats overlap. Taps are taken in order: the first record still open
- // gets the press, so a run played a little late is late, not broken.
  if(charging(s)===n){
   if(s>=n.end)return
   n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=orange
-  const k=min(1,n.hits/n.need)
-  if(n.hits<=n.need){strike(sectionAt(n.b),.4+.2*k,n.hits-1,true,n.hits===n.need);vibrate(n.hits===n.need?[30,14,24]:12)}
+  mashHits.push(s);if(mashHits.length>5)mashHits.shift()
+  // No upper limit: past the target every tap is a bonus. The notes climb.
+  if(n.hits>n.need)score+=extraTap
+  strike(sectionAt(n.b),Math.min(.95,.5+.05*n.hits),Math.min(11,n.hits-1),true,n.hits%4===0)
+  vibrate(n.hits%4===0?30:18)
   return
  }
  const d=s-n.s
  if(d< -windowSec-epsilon){
   const before=notes[cursor-1]
-  // One tap too many at the end of a run or a charge is free.
-  if(before&&(before.mash&&s<before.end+.4||before.run&&s<before.s+.34)){play('half',.16);return}
+  // Fingers do not stop on the dot after a frenzy.
+  if(before?.mash&&s<before.end+.42){play('half',.16);return}
   // Debounce extra fingers and never punish a single late press twice.
   if(s-pressAt<.10||s-fxAt<.105)return
+  // Beginners may tap along between the notes.
+  if(easy){play('half',.16);msg='';return}
   strays++;combo=streak=0;if(touch)touch.c='#ff7974';stamp=fxAt=s;msg='空按';sub='等进圈';play('miss',.32);return
  }
 
  if(touch)touch.c=lime
- n.err=d;let q=Math.abs(d)<=(n.run?.11:perfectSec)+epsilon?1:.65
+ n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
  if(n.len){holding=n;n.id=key;n.q=q;n.double=n.len>1&&q===1&&streak>=3;n.inner=1;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
  else judge(n,q,s)
 }
@@ -578,7 +619,7 @@ function setGuide(value){
  if(guide)guide.gain.value=guideLevel
  try{localStorage.sfCue=guideLevel}catch{}
 }
-for(let [name,min,max,step,v,set,unit] of [['打击音量',0,125,5,100,x=>{vol=x/100;if(drums)drums.gain.value=vol},'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,70,x=>flash=x/100,'%'],['节拍提示',0,100,1,Math.round(guideLevel*100),setGuide,'%']]){
+for(let [name,min,max,step,v,set,unit] of [['点击音量',0,300,10,100*vol,x=>setVolume(x/100),'%'],['判定偏移（下一局生效）',-200,200,5,offset,setOffset,' ms'],['闪光强度',0,100,5,70,x=>flash=x/100,'%'],['节拍提示',0,100,1,Math.round(guideLevel*100),setGuide,'%']]){
  let l=document.createElement('label');l.innerHTML=name+'　<output>'+v+unit+'</output><input type=range min="'+min+'" max="'+max+'" step="'+step+'" value="'+v+'">';$('#panel').append(l)
  if(set===setOffset)offsetInput=l.querySelector('input')
  l.oninput=e=>{set(+e.target.value);l.firstElementChild.textContent=e.target.value+unit}
@@ -650,7 +691,6 @@ function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
 const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,roughness:.22}),edge=basic(0xffce71),hot=basic(0xff5da7)
 const base=new T.CylinderGeometry(.683,.655,.095,64),face=new T.CircleGeometry(.681,64),side=lit(0x54222b),hole=basic(0x160d1a)
 const dim=basic(0x73453b),rim=basic(0xffedb1),pinkRim=basic(0xff89c3)
-const quick=basic(0x55f7ee)
 // Label and rim of a charge.
 const mashMat=[basic(0xff7a12),basic(0xffb95e)]
 let layout=[],pads=[]
@@ -661,16 +701,16 @@ function ring(p,r,w,mat,y=0){
  const m=mesh(p,rings.get(id),mat,0,y);m.rotation.x=PI/2;return m
 }
 const label=new T.CircleGeometry(.214,32),spindle=new T.CircleGeometry(.041,16)
-function record(n,small){
+function record(n){
  const p=new T.Group(),kind=n.mash?mashMat:null,h=!kind&&(n.len||n.tail)
  mesh(p,base,side,0,-.052)
  mesh(p,face,vinyl).rotation.x=-PI/2
  const band=ring(p,.68,.016,kind?kind[1]:h?pinkRim:edge)
  ring(p,.659,.009,kind?kind[0]:h?hot:gold,-.084)
- mesh(p,label,kind?kind[0]:h?hot:n.burst?quick:gold,0,.005).rotation.x=-PI/2
+ mesh(p,label,kind?kind[0]:h?hot:gold,0,.005).rotation.x=-PI/2
  mesh(p,spindle,hole,0,.01).rotation.x=-PI/2
  ring(p,.21,.005,rim,.012)
- return {p,n,band,rim:kind?kind[1]:h?pinkRim:null,scale:small?.76:1}
+ return {p,n,band,rim:kind?kind[1]:h?pinkRim:null,scale:1}
 }
 // The jump that leaves each record. Four whole steps in a row share one
 // continuous phrase. Wide gaps turn into long, high leaps.
@@ -700,12 +740,12 @@ function setStage(){
  layout=[{b:firstBeat-1,source:-1}]
  notes.forEach((n,source)=>{
   // Shared by the drawing code. The judged fields stay on the note itself.
-  const {b,len,burst,mash}=n
-  layout.push({b,len,burst,mash,source})
+  const {b,len,mash}=n
+  layout.push({b,len,mash,source})
   if(len)layout.push({b:b+len,tail:true,mash,source})
  })
  choreograph()
- pads=layout.map((n,i)=>record(n,layout[i-1]?.b===n.b-.5||layout[i+1]?.b===n.b+.5))
+ pads=layout.map((n,i)=>record(n))
 }
 const padAt=b=>{const i=nodeAt(b);return pads[i].n.b===b?pads[i]:pads[i+1]}
 function nodeAt(b){
@@ -1120,7 +1160,7 @@ function motion(b,cycle){
  const t=cl((u-ground)/(1-ground)),travel=.5*smooth(t)+.5*sin(PI*t/2),jump=float(t)
  let {clip,lift,hang}=a.step
  // Letting go of a bridge is a slingshot.
- if(a.tail&&launch?.grade)lift*=1.18
+ if(a.tail&&launch?.grade)lift*=launch.mash?1.15+.045*min(10,launch.hits):1.18
  if(clip===10&&run>=3){clip=11;lift=.94}
  let pos=loc(a.b-cycle).lerp(loc(d.b-cycle),travel)
  const foot=pos.clone()
@@ -1309,7 +1349,7 @@ function frame(sec,ms,previewAge){
   let pulse=act?.beat===n.b?hit*act.strength:0
   const size=scale*(1-.040*max(0,d))*smooth((FAR-d)*1.05)*smooth((d+1.55)*1.9)
   p.scale.set(size*(1+.126*pulse),size,size*(1+.126*pulse))
-  band.material=own?own:d<-.24||n.b<target&&b>=n.b+.11?dim:n.b===next?.b||n.b===preview?rim:n.burst?quick:edge
+  band.material=own?own:d<-.24||n.b<target&&b>=n.b+.11?dim:n.b===next?.b||n.b===preview?rim:edge
   p.rotation.y=-.93*d+now*(1.4+2*pulse)
  }
  traceLimbs(dance,cycle,sec,m,energy)
@@ -1374,19 +1414,11 @@ function frame(sec,ms,previewAge){
   text(ready?'松手':'按住',x,y+91,ready?34:29,ready?lime:white)
   ctx.restore()
  }
- // A run shows all its rings from the start, so the hand can read the rhythm
- // before the first tap instead of chasing one ring after another.
- for(let j=guideIndex+1;!busy&&notes[j]?.burst>1&&notes[j].b-b<1.42;j++){
-  const {p}=padAt(notes[j].b),d=notes[j].b-b,[x,y]=screen(p.position),radius=.68*p.scale.x,grow=1+.84*cl(d)
-  ctx.save();ctx.globalAlpha=.78*cl((1.42-d)*5);ctx.strokeStyle='#7ffcf0';ctx.lineWidth=4
-  ctx.beginPath();discPath(p.position,radius*grow);ctx.stroke()
-  text(notes[j].burst,x,y+9,26,white);ctx.restore()
- }
  // Project the same radius as the actual vinyl. No independent HUD timing lane.
  if(next){
   const d=target-b,p=pad.p.position
   const [x,y]=screen(p),r=Math.abs(screen(p.clone().add(V(.68*pad.scale,0,0)))[0]-x)
-  const c=next.mash?orange:next.len?pink:next.burst?'#63ffed':lime
+  const c=next.mash?orange:next.len?pink:lime
   if(d<1.42||busy){
    const k=cl(d/(busy?next.len:1))
    const mul=1+k*(busy?.56:.84)
@@ -1402,27 +1434,44 @@ function frame(sec,ms,previewAge){
    ctx.restore()
    if(next.mash){if(!busy)text('狂点',x,bottom+32,32,white)}
    else if(next.len&&!hold)text(next.len===1?'短桥':next.len>2?'超长桥':'长桥',x,bottom+30,28,white)
-   if(next.burst&&!hold){
-    for(let j=1;j<=next.run;j++){
-     ctx.fillStyle=j<next.burst?'#4d5d64':j===next.burst?white:c
-     ctx.beginPath();ctx.arc(x+(j-(next.run+1)/2)*19,bottom+19,j===next.burst?7:5,0,TAU);ctx.fill()
-    }
-   }
+
    if(!busy&&d>0){
     ctx.fillStyle=white;ctx.beginPath();ctx.moveTo(x-11,y-29);ctx.lineTo(x+11,y-29);ctx.lineTo(x,y-14);ctx.fill()
    }
   }
  }
- if(mash){
-  // The arc fills with every tap. The ring on the far record is the time left.
-  const [x,y]=screen(landing),full=load>=1,pop=still?0:Math.exp(-16*max(0,sec-mashAt))
-  ctx.save();drawGlow(x,y,130+90*load+40*pop,full?'#ffe27a':orange,.4+.35*load,.4)
-  ctx.lineCap='round'
-  for(const [fraction,col,width] of [[1,'#38180c',16],[load,full?lime:orange,11+5*pop]]){
-   ctx.beginPath();ctx.ellipse(x,y,112,51,0,PI,PI*(1-fraction),true);ctx.strokeStyle=col;ctx.lineWidth=width;if(fraction)ctx.stroke()
-  }
-  text(full?'满！':mash.hits+'/'+mash.need,x,y+104,(full?62:56)+22*pop,full?lime:white)
+ const soon=!busy&&next?.mash&&next.b>b?next.b-b:9
+ if(mash||soon<2.6){
+  // The whole frame turns orange before the hand has to move.
+  const beat=still?0:(1-(b-floor(b)))**2,k=mash?1:cl((2.6-soon)*2)
+  ctx.save();ctx.strokeStyle=orange
+  for(const [w,a] of [[64,.13],[34,.24],[12,.75]]){ctx.globalAlpha=k*a*(.55+.45*beat);ctx.lineWidth=w;ctx.strokeRect(0,0,720,1280)}
   ctx.restore()
+ }
+ if(mash){
+  // Every tap throws a ring and rays from the dancer. The count is the hero.
+  const load=min(1,mash.hits/mash.need),pop=still?0:Math.exp(-13*max(0,sec-mashAt)),tint=mash.hits>=12?'#fff3b0':mash.hits>=8?'#ffe041':mash.hits>=mash.need?lime:orange
+  const [x,y]=screen(V(0,1,0).applyMatrix4(actor.matrixWorld))
+  ctx.save();ctx.globalCompositeOperation='lighter';drawGlow(x,y,170+min(12,mash.hits)*14+60*pop,tint,.16+.3*pop,1)
+  if(!still)for(const at of mashHits){
+   const k=(sec-at)/.32;if(!(k>=0&&k<1))continue
+   const reach=90+260*(1-(1-k)**3)
+   ctx.globalAlpha=(1-k)**1.4;ctx.strokeStyle=tint;ctx.lineWidth=13*(1-k)+2
+   ctx.beginPath();ctx.arc(x,y,reach,0,TAU);ctx.stroke()
+   ctx.lineWidth=7*(1-k)+1;ctx.beginPath()
+   for(let j=0;j<10;j++){const a=j*TAU/10+at*7,c=cos(a),d=sin(a);ctx.moveTo(x+c*reach*.72,y+d*reach*.72);ctx.lineTo(x+c*reach*1.25,y+d*reach*1.25)}
+   ctx.stroke()
+  }
+  ctx.restore()
+  if(mash.hits){
+   ctx.save();ctx.translate(548,560);ctx.rotate(-.1);const size=118+min(12,mash.hits)*5+54*pop
+   ctx.font='italic 1000 '+size+'px Arial,sans-serif';ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=20;ctx.strokeStyle='#1b0716';ctx.strokeText(mash.hits,0,0);ctx.fillStyle=tint;ctx.fillText(mash.hits,0,0)
+   ctx.restore();text(load>=1?'连击':'再来 '+(mash.need-mash.hits)+' 下',548,612,30,white)
+  }
+ }
+ if(boom&&sec>=boom.s&&sec-boom.s<1){
+  const [x,y]=screen(V(0,1,0).applyMatrix4(actor.matrixWorld))
+  blast(ctx,min(520,max(200,x)),min(640,max(380,y)),sec-boom.s,boom.count,boom.full,still?0:flash)
  }
  const accent=blue>.5?'#75deff':neon>.5?'#ff79c3':lime
  const wash=ctx.createLinearGradient(0,0,0,192)
@@ -1470,12 +1519,17 @@ function frame(sec,ms,previewAge){
   const labelY=1119-43*k
   text(msg,190,labelY,46+18*hit,!combo?'#ff7974':day>.5?white:lime);if(sub&&sub!=='正中')text(sub,190,labelY+40,27);ctx.restore()
  }
- if(mash)text('狂点！',360,1206,40,orange)
- else if(!hold&&next&&next.b-b<1.68&&next.b>b){
+ if(mash||soon<2.6){
+  // Announced two beats ahead, in one place, as big as anything on screen.
+  const beat=still?0:(1-(b-floor(b)))**2,w=590+26*beat,y=1186,left=mash?cl((mash.end-sec)/(mash.end-mash.s)):cl(soon/2)
+  ctx.save();ctx.globalAlpha=mash?1:cl((2.6-soon)*3);ctx.translate(360,y);ctx.transform(1,0,-.16,1,0,0)
+  ctx.fillStyle='#1b0716';ctx.fillRect(-w/2-8,-58,w+16,112);ctx.fillStyle=mash?orange:'#8a3d08';ctx.fillRect(-w/2,-50,w,96)
+  ctx.fillStyle='#ffe041';ctx.fillRect(-w/2,36,w*left,10);ctx.restore()
+  text(mash?'狂点！点越多越炸':'准备狂点　'+max(1,Math.ceil(soon-.02)),360,y+17,mash?50+7*beat:46,white)
+ } else if(!hold&&next&&next.b-b<1.68&&next.b>b){
   const line=1206
-  if(next.mash)text((next.len>2?'四':'两')+'拍内点满 '+next.need+' 下',360,line,31,'#ffd0a0')
+  if(next.mash);
   else if(next.len)text(({1:'短桥　按住一拍',2:'长桥　按住两拍'})[next.len]??'超长桥　按住四拍',360,line,31,'#ffc0dd')
-  else if(next.burst===1)text((next.run>3?next.run:['','','两','三'][next.run])+'连点',360,line,31,'#63ffed')
  }
  // Rests longer than two beats count the player back in.
  const rest=next&&!busy&&b>=firstBeat?next.b-b:0

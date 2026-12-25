@@ -78,7 +78,7 @@ function song(notes,errors,stalled){
   stalls.push([at-.008,at+.1])
   if(n.len&&!n.mash)stalls.push([n.end-.066,n.end+.04])
  })
- const grades=errors.map((e,i)=>e==null?0:notes[i].mash?1:notes[i].run&&Math.abs(e)<=110?1:expected(e))
+ const grades=errors.map((e,i)=>e==null?0:notes[i].mash?1:expected(e))
  return {events,stalls,want:{grades,...tally(grades,notes.map(n=>n.len)),strays:0}}
 }
 const random=seed=>()=>{seed=seed*48271%2147483647;return seed/2147483647}
@@ -91,7 +91,7 @@ if(require.main===module)(async()=>{
  const boot=async query=>{
   await p.goto('http://localhost/index.html'+query+'#qa')
   for(let i=0;i<600&&!await p.evaluate(()=>{V.tick();return !!window.qa&&!document.querySelector('#go').disabled});i++)await p.waitForTimeout(50)
-  await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need,run})=>({b,s,len,end,mash,need,run})))
+  await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need})=>({b,s,len,end,mash,need})))
  }
  const check=(group,label,got,want,extra=[])=>{
   const bad=[...extra]
@@ -119,11 +119,11 @@ if(require.main===module)(async()=>{
  // 1 整局计分
  await whole('整局计分','无卡顿，全部准点',notes,all(0),()=>false,118)
  await whole('整局计分','每拍卡顿，全部 +60 ms（满分）',notes,all(60),every,118)
- await whole('整局计分','每拍卡顿，全部 +105 ms（连点仍为 Perfect）',notes,all(105),every,118)
+ await whole('整局计分','每拍卡顿，全部 +140 ms（全 Good）',notes,all(140),every,118)
  await whole('整局计分','每拍卡顿，隔五拍漏一拍',notes,notes.map((_,i)=>i%5===4?null:60),every,118)
  for(let seed=1;seed<=2;seed++){
   const r=random(seed*7919),fast=i=>notes.some((n,j)=>Math.abs(j-i)===1&&Math.abs(n.s-notes[i].s)<.3)
-  const errs=notes.map((n,i)=>r()<.1?null:Math.round((r()*2-1)*(fast(i)?30:150))).map(e=>e!=null&&Math.abs(Math.abs(e)-85)<2?80:e),on=notes.map(()=>r()<.6)
+  const errs=notes.map((n,i)=>r()<.1?null:Math.round((r()*2-1)*(fast(i)?30:150))).map(e=>e!=null&&Math.abs(Math.abs(e)-105)<2?100:e),on=notes.map(()=>r()<.6)
   await whole('整局计分',`随机局 ${seed}`,notes,errs,i=>on[i],118)
  }
  // 2 重复结算
@@ -138,7 +138,7 @@ if(require.main===module)(async()=>{
  {
   const i=at(20),s=notes[i].s,tap=(t,id)=>[['pointerdown',t,id],['pointerup',t+.002,id]],stalls=[[s+.04,s+.14]]
   await one('两根手指相隔 30 ms 按同一拍',i,{events:[...tap(s+.05,7),...tap(s+.08,8)],stalls},1)
-  await one('Miss 后立刻补按（+170 ms）只记一次漏拍',i,{events:tap(s+.17,7),stalls:[[s+.15,s+.25]]},0)
+  await one('Miss 后立刻补按（+200 ms）只记一次漏拍',i,{events:tap(s+.2,7),stalls:[[s+.18,s+.28]]},0)
   const k=at(24),n=notes[k]
   await one('粉桥自动结算后才松手',k,{events:[['pointerdown',n.s],['pointerup',n.end+.01]],stalls:[[n.end-.03,n.end+.07]]},1)
   await one('粉桥尾两根手指先后松开',k,{events:[['pointerdown',n.s,7],['pointerdown',n.s+.03,8],['pointerup',n.end-.05,8],['pointerup',n.end-.04,7]],stalls:[[n.end-.06,n.end+.04]]},1)
@@ -180,7 +180,7 @@ if(require.main===module)(async()=>{
  },base)
  // 4 轻松难度
  await p.evaluate(()=>{V.to(200);for(let i=0;i<4;i++){V.tick();V.pass(16)}document.querySelector('#again').click();document.querySelector('[data-level=easy]').click()})
- await p.evaluate(()=>V.start());notes=await p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need,run})=>({b,s,len,end,mash,need,run})))
+ await p.evaluate(()=>V.start());notes=await p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need})=>({b,s,len,end,mash,need})))
  await whole('轻松难度','每拍卡顿，全部 +60 ms（满分）',notes,all(60),every,118)
  const await0=await p.evaluate(()=>V.late);await br.close()
 
