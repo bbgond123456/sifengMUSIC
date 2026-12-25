@@ -5,6 +5,6 @@ const html=read('base.html').toString()
  .replace('TITLEFONT','data:font/otf;base64,'+read('assets/poster.otf').toString('base64'))
  .replace('FONTLICENSE',()=>read('assets/NotoSansCJK-OFL.txt').toString())
 let js=out.outputFiles[0].text
-for(const [token,path] of Object.entries({BODYDATA:'drop.glb',SONGDATA:'song.mp3',OPENDATA:'opening.mp3',EARDATA:'stage/03_Ear.glb'}))
+for(const [token,path] of Object.entries({BODYDATA:'drop.glb',SONGDATA:'song.mp3',OPENDATA:'opening.mp3',FILMDATA:'film.webp',EARDATA:'stage/03_Ear.glb'}))
  js=js.replace(token,read('assets/'+path).toString('base64'))
 fs.writeFileSync('index.html',html.replace('/*APP*/',()=>js))

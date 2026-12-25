@@ -3,12 +3,16 @@ import {weight,sections,lastBeatIndex} from './rhythm/score.js'
 
 // Sample the plate in screen space before rendering the actual staircase.
 // All coordinates below are relative to stage0.webp, measured from top left.
-export async function concertStage(scene,image,light=false){
+export async function concertStage(scene,image,light=false,reel){
  await image.decode()
+ // Four beats of the giant DJ behind the last climb, 47 frames on one sheet of
+ // 8 by 6. A sheet needs no video decoder, and the beat picks the frame.
+ const film=new T.Texture(reel);await reel.decode()
+ film.flipY=false;film.generateMipmaps=false;film.minFilter=film.magFilter=T.LinearFilter;film.needsUpdate=true
  const plate=new T.Texture(image)
  plate.needsUpdate=true
  const uniforms={
-  look:{value:new T.Vector4()},act:{value:0},shift:{value:1},climb:{value:0},dim:{value:1},plate:{value:plate},beat:{value:0},drive:{value:0},gain:{value:0},
+  look:{value:new T.Vector4()},act:{value:0},shift:{value:1},climb:{value:0},dim:{value:1},plate:{value:plate},film:{value:film},beat:{value:0},drive:{value:0},gain:{value:0},
   rush:{value:0},charge:{value:0},zoom:{value:1},offset:{value:new T.Vector2()}
  }
  const mat=new T.ShaderMaterial({
@@ -21,7 +25,7 @@ export async function concertStage(scene,image,light=false){
    }`,
   fragmentShader:`
    varying vec2 screenUV;
-   uniform sampler2D plate;
+   uniform sampler2D plate,film;
    uniform vec2 offset;
    uniform vec4 look; // night, neon, sunrise, daylight
    uniform float dim,beat,drive,gain,rush,charge,zoom;
@@ -128,6 +132,18 @@ export async function concertStage(scene,image,light=false){
     else if(id==6)d=r*(.8+.22*cos(a*12.));
     return d;
    }
+   vec3 frameOf(float n,vec2 q){
+    n=mod(n,47.);
+    vec2 cell=vec2(mod(n,8.),floor(n/8.+.001));
+    return texture2D(film,(cell+clamp(q,vec2(.003),vec2(.997)))/vec2(8.,6.)).rgb;
+   }
+   // His hand comes down on the beat.
+   vec3 reel(vec2 q){
+    float n=beat*11.75+6.5;
+    q=vec2(q.x,q.y-.062);
+    vec2 inside=vec2(q.x,abs(q.y));
+    return mix(frameOf(floor(n),inside),frameOf(floor(n)+1.,inside),fract(n))*smoothstep(-.062,.02,q.y);
+   }
    vec3 sampleStage(vec2 p){return texture2D(plate,vec2(p.x,1.-p.y)).rgb;}
    // The two fixtures sit on the upper balcony. Their cones fan out in
    // the haze and fall off behind the landing zone.
@@ -225,13 +241,36 @@ export async function concertStage(scene,image,light=false){
     // Keep the pattern quiet where the dancer moves and the records arrive.
     float quiet=1.-.66*bell(length((uv-vec2(.47,.56))*vec2(2.1,2.9)));
     vec3 here=place(act,uv);
+    float old=0.;
     if(shift<1.&&act>0){
      float front=shift*1.12-.04,edge=opening(act,uv)-front;
+     old=smoothstep(-.02,.02,edge);
      here=mix(here,place(act-1,uv),smoothstep(-.02,.02,edge));
      here+=mix(vec3(1.,.82,.46),vec3(.6,.85,1.),look.x)*bell(edge*(28.+30.*shift))*(1.-shift)*1.5;
     }
+    // The two hottest acts belong to the giant at the decks. First he burns red
+    // out of the dark, then the whole house turns to white gold.
+    float red=act==5?1.-old:act==6?old:0.,blaze=act==6?1.-old:act==7?old:0.,screen=red+blaze;
+    if(screen>.001){
+     vec3 f=reel(p);
+     float l=dot(f,vec3(.4,.48,.12));
+     // Deepen the reds, let the lights run hot.
+     vec3 ember=pow(max(f,0.),vec3(.86,1.12,1.3))*vec3(1.30,1.08,.92);
+     vec3 gold=mix(vec3(.13,.02,.17)+f*vec3(.95,.72,.95),pow(max(f,0.),vec3(.74,.86,1.02))*vec3(1.24,1.16,1.08),smoothstep(.05,.36,l));
+     // Embers rise out of the floor, more of them the higher we get.
+     vec2 q=vec2(uv.x*15.,uv.y*13.+beat*1.15);vec2 i=floor(q);float h=hash(i);
+     vec2 o=fract(q)-.5-.3*vec2(sin(h*40.+beat*.7),cos(h*31.));
+     float spark=step(.80-.16*climb,h)*exp(-dot(o,o)*150.)*(.55+.45*sin(beat*3.1416+h*30.));
+     f=(ember*red+gold*blaze)/screen;
+     f*=.86+.42*drive+.10*charge+.25*rush;
+     f+=vec3(1.,.62,.22)*spark*(.7+.5*drive);
+     // The road, the records and the dancer keep the front of the picture.
+     f*=1.-.36*smoothstep(.36,.60,uv.y);
+     c=mix(c,f+wave*vec3(.5,.26,.1),screen);
+     here*=1.-.72*screen;tower*=1.-screen;ear*=1.-screen;
+    }
     // On a bright sky the pattern has to colour the light, not add to it.
-    c*=1.-look.w*quiet*(vec3(.12,.12,.10)+vec3(.05,.42,.8)*min(1.,1.5*here.r));
+    c*=1.-look.w*(1.-screen)*quiet*(vec3(.12,.12,.10)+vec3(.05,.42,.8)*min(1.,1.5*here.r));
     c+=here*quiet*(.30+.95*gain)*(1.-.45*tower)*(1.-.75*ear);
     // Preserve contrast behind the score and the playable foreground.
     c*=.64+.36*smoothstep(0.,.17,uv.y);

@@ -12,7 +12,7 @@ const g=await loadModel('BODYDATA')
 const mixer=new T.AnimationMixer(g.scene)
 mixer.clipAction(g.animations[0]).play()
 
-const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',orange='#ff9d35',TAU=Math.PI*2
+const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc',lime='#ffdd67',acid='#2dff8e',TAU=Math.PI*2
 // One arrangement, two densities, and every section on its own for practice.
 const tiers=[10,50,100]
 let easy=false,practice=-1
@@ -202,42 +202,44 @@ function soundBank(){
   samples[n]=a
  }
  const env=(t,k)=>Math.exp(-k*t),sine=(f,t)=>Math.sin(TAU*f*t)
- // A dry crack for the hand, a pitched knock for the weight. The attack sits
- // between 1 and 5 kHz, where a phone speaker is loud. Tuned to F sharp and C sharp.
- const bell=(f,t,k)=>(sine(f,t)+.4*sine(2.01*f,t)*env(t,k*.7)+.2*sine(3.03*f,t)*env(t,k*1.6))*env(t,k)*Math.min(1,t*900)
+ // Crisp means three things here: loudest within the first millisecond, most of
+ // it between 2 and 5 kHz, and gone in a tenth of a second. A phone speaker is
+ // loud there too. Every act strikes another material; the snap stays the same.
+ const bell=(f,t,k)=>(sine(f,t)+.4*sine(2.01*f,t)*env(t,k*.7)+.2*sine(3.03*f,t)*env(t,k*1.6))*env(t,k)*Math.min(1,t*3000)
  const slide=(f0,f1,k,t)=>Math.sin(TAU*(f1*t+(f0-f1)*(1-env(t,k))/k))
- const crack=(t,h)=>h*(env(t,210)+(t>.007?.7*env(t-.007,120):0))
- make('tap',.2,(t,h)=>1.5*slide(980,330,85,t)*env(t,27)+1.7*crack(t,h)+.5*bell(1480,t,24)+.5*slide(260,120,40,t)*env(t,24))
- make('accent',.42,(t,h)=>1.6*slide(1150,260,70,t)*env(t,19)+2.1*crack(t,h)+.8*h*env(t,30)*.5+.55*bell(1109,t,11)+.35*bell(2217,t,15)+1.1*slide(230,74,26,t)*env(t,12))
- make('half',.13,(t,h)=>1.4*slide(1500,620,110,t)*env(t,44)+1.5*crack(t,h)+.45*bell(2217,t,40))
- make('tail',.6,(t,h)=>1.4*slide(900,300,60,t)*env(t,20)+1.7*crack(t,h)+.5*bell(1109,t,14)+.8*slide(210,80,26,t)*env(t,13)+(t>.05?.7*bell(1480,t-.05,8)+.4*bell(2217,t-.05,10):0))
- // Every act has its own drum and its own voice. The crack under the finger
- // stays, so the touch feels the same while the music around it changes.
- const clap=(t,h)=>h*(env(t,260)+(t>.009?.9*env(t-.009,260):0)+(t>.018?env(t-.018,60):0))
+ const ring=(t,...parts)=>{let v=0;for(const [f,level,k] of parts)v+=level*sine(f,t)*env(t,k);return v}
+ const snap=(t,h)=>ring(t,[2350,.5,150],[3480,.62,170],[4700,.42,230],[6900,.2,380])+.32*h*env(t,650)
+ // Noise with its middle at 3.2 kHz, for hands and snares.
+ let low=0;const hiss=(t,z)=>(low+=.22*(z-low),5*low*sine(3200,t))
+ make('tap',.12,(t,h)=>.8*snap(t,h)+.5*ring(t,[1976,1,42],[3960,.35,90]))
+ make('accent',.2,(t,h,z)=>snap(t,h)+.6*hiss(t,z)*env(t,70)+.7*slide(330,150,50,t)*env(t,42))
+ make('half',.1,(t,h)=>.6*snap(t,h)+.5*ring(t,[2489,1,70]))
+ make('tail',.5,(t,h)=>.8*snap(t,h)+.5*bell(2217,t,18)+(t>.05?.6*bell(2960,t-.05,14):0))
  const drum=[
-  (t,h)=>1.6*slide(1250,820,120,t)*env(t,46)+.9*crack(t,h),                                         // wood block
-  (t,h)=>1.4*slide(700,240,70,t)*env(t,26)+1.9*crack(t,h)+.35*h*env(t,24),                          // snare
-  (t,h)=>1.1*slide(420,120,60,t)*env(t,24)+1.7*clap(t,h),                                           // clap
-  (t,h)=>.8*slide(2400,1700,160,t)*env(t,70)+.7*crack(t,h),                                         // rim click
-  (t,h)=>1.8*slide(620,190,34,t)*env(t,15)+1.3*crack(t,h),                                          // tom
-  (t,h)=>1.5*slide(1100,150,55,t)*env(t,17)+1.7*clap(t,h)+.5*h*env(t,14),                           // big clap
-  (t,h)=>1.2*slide(900,300,80,t)*env(t,28)+1.6*crack(t,h)+.4*h*env(t,18),                           // bright snare
-  (t,h)=>1.2*slide(1500,980,120,t)*env(t,50)+.8*crack(t,h)                                          // soft wood
+  (t,h)=>.75*snap(t,h)+.75*ring(t,[1976,1,60],[2990,.4,95]),                                       // temple block
+  (t,h)=>.8*snap(t,h)+.7*ring(t,[2620,1,80],[3890,.6,110])+(t>.011?.55*snap(t-.011,h):0),           // bamboo clappers
+  (t,h,z)=>.75*snap(t,h)+.95*hiss(t,z)*(env(t,120)+(t>.01?.4*env(t-.01,85):0)),                     // hand clap
+  (t,h)=>.6*snap(t,h)+.8*ring(t,[1988,.8,24],[4021,.45,45],[5960,.15,90]),                          // glass
+  (t,h)=>.85*snap(t,h)+.85*ring(t,[2349,1,75],[3520,.6,120])+.14*slide(420,190,60,t)*env(t,60),     // opera clapper
+  (t,h,z)=>.8*snap(t,h)+.55*hiss(t,z)*env(t,75)+.4*ring(t,[3170,1,32],[4270,.8,40],[5390,.5,52]),   // small cymbal
+  (t,h)=>.8*snap(t,h)+.7*ring(t,[2637,1.2,26],[2652,.3,26],[5310,.4,60]),                             // finger bells
+  (t,h)=>.6*snap(t,h)+.75*ring(t,[2349,1,55],[4730,.4,90])                                          // finger snap
  ]
- const F=740,fm=(f,t,ratio,depth,k)=>Math.sin(TAU*f*t+depth*env(t,k)*Math.sin(TAU*f*ratio*t))
- const saw=(f,t,k)=>{let v=0;for(let j=1;j<8;j++)v+=Math.sin(TAU*f*j*t)/j*env(t,k*j*.5);return v}
+ // Plucked strings, quick and bright. The upper partials carry them, so the
+ // note is still the note of the song but it speaks where the ear is sharpest.
+ const F=740,string=(f,t,k,parts)=>{let v=0;for(let j=0;j<parts.length;j++)v+=parts[j]*sine(f*(j+1)*(1+.0004*j*j),t)*env(t,k*(1+.35*j));return v}
  const voice=[
-  t=>(sine(F,t)+.45*sine(3.93*F,t)*env(t,60))*env(t,13),                                            // kalimba
-  t=>.9*fm(F,t,2,2.6,34)*env(t,14),                                                                 // plucked key
-  t=>.55*(saw(F*.997,t,9)+saw(F*1.004,t,9))*env(t,9),                                               // neon synth
-  t=>(.8*sine(F,t)+.4*sine(2.76*F,t)*env(t,9)+.22*sine(5.4*F,t)*env(t,20))*env(t,5),                // glass
-  t=>1.1*slide(F*1.5,F,45,t)*env(t,12)+.3*fm(F,t,1.41,3,30)*env(t,20),                              // tabla
-  t=>.8*Math.tanh(1.6*saw(F/2,t,5)+.8*saw(F,t,6))*env(t,8),                                         // brass stab
-  t=>(.6*sine(F,t)+.55*sine(2*F,t)+.3*sine(5.02*F,t)*env(t,18))*env(t,8),                           // chime
-  t=>(.8*sine(F,t)+.35*sine(2*F,t)*env(t,8)+.15*sine(4*F,t)*env(t,24))*env(t,5)                     // music box
+  t=>string(F,t,15,[.55,.6,.5,.22]),                                                                // small lute
+  t=>string(F,t,17,[.45,.65,.6,.4,.22]),                                                            // moon lute
+  t=>.6*(string(F*.997,t,15,[.5,.6,.55,.4,.3,.2])+string(F*1.004,t,15,[.5,.6,.55,.4,.3,.2])),       // neon double string
+  t=>ring(t,[2*F,.75,11],[4*F+18,.4,20],[F,.35,9]),                                                 // glass
+  t=>string(F,t,20,[.4,.75,.5,.45,.3])*(1+.3*sine(31,t)*env(t,30)),                                 // sanxian
+  t=>1.1*Math.tanh(1.5*string(F,t,13,[.5,.6,.6,.45,.35,.25])),                                      // full pick
+  t=>ring(t,[2*F,.7,12],[3*F+9,.5,16],[F,.4,10],[5.02*F,.25,30]),                                   // chime
+  t=>string(F,t,8,[.6,.55,.3,.12])                                                                  // zither
  ]
- drum.forEach((fn,i)=>make('drum'+i,.24,fn))
- voice.forEach((fn,i)=>make('voice'+i,i===3||i===7?.7:.45,t=>fn(t)*Math.min(1,t*700)))
+ drum.forEach((fn,i)=>make('drum'+i,.2,fn))
+ voice.forEach((fn,i)=>make('voice'+i,i===3||i===7?.6:.36,t=>fn(t)*Math.min(1,t*3000)))
  make('cue',.07,(t,h)=>.5*sine(1480,t)*env(t,95)+.16*h*env(t,120))
  make('ding',.4,(t,h)=>.36*bell(1480,t,9)+.3*bell(2217,t,12)+.12*h*env(t,50))
  make('thunder',1.5,(t,h)=>(.9*h*(env(t,26)+.35*env(t,3.4)*(.5+.5*Math.sin(47*t+9*Math.sin(13*t))))+.9*Math.sin(TAU*(46*t+34*(1-env(t,9))/9))*env(t,3.6)))
@@ -250,7 +252,7 @@ let hitCount=0
 // Three slightly different strikes in turn, as from a real hand.
 // The song leads. A hit stays a little below it even in its first tenth of a
 // second, and lives on its crack, not on its size.
-const trims=[.34,.47,.43,.4,.64,.42,.48,.33]
+const trims=[.49,.56,.58,.42,.57,.48,.47,.35]
 function strike(act,level,tone,perfect,accent){
  level*=trims[act]
  play('drum'+act,level*(accent?1:.86),[1,.955,1.05][hitCount++%3])
@@ -509,7 +511,7 @@ function advance(s,cutoff=s){
    if(s<n.end||cutoff<n.end)break
    judge(n,n.hits>=n.need?1:n.hits?.65:0,n.end,'')
    if(n.grade){boom={s:Math.max(n.end,time()),count:n.hits,full:n.grade===1};msg='';if(n.hits>=6)play('thunder',.02*min(14,n.hits),1.3)}
-   else{msg='MISS';sub='橙色时随便点'}
+   else{msg='MISS';sub='绿色时随便点'}
   }else if(holding){
    // Only releases earlier than the release window could change the grade.
    if(s>=n.end&&cutoff>=n.end-releaseWindow)judge(n,n.q,n.end)
@@ -547,7 +549,7 @@ function down(key,event){
  if(!n||s<notes[0].s-.24){play('half',.22);return}
  if(charging(s)===n){
   if(s>=n.end)return
-  n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=orange
+  n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=acid
   mashHits.push(s);if(mashHits.length>5)mashHits.shift()
   // No upper limit: past the target every tap is a bonus. The notes climb.
   if(n.hits>n.need)score+=extraTap
@@ -682,7 +684,8 @@ function ellipse(x,y,r,col,w=3,sy=.34){
 // Camera-relative coordinates on a continuous helical staircase.
 S.fog=new T.Fog(0x401621,10.4,19.6)
 const SKY=$('#sky');$('#outer').style.backgroundImage='url('+SKY.src+')'
-const backdrop=await concertStage(S,SKY,phone)
+const FILM=new Image();FILM.src='data:image/webp;base64,FILMDATA'
+const backdrop=await concertStage(S,SKY,phone,FILM)
 const arc=.84,rise=.63,rad=1.98
 const FAR=4.75 // records further round the stairs would sit behind the combo
 function loc(q){const a=q*arc-.26;return V(rad*sin(a),rise*q,rad*cos(a))}
@@ -690,7 +693,7 @@ const vinyl=basic(0xffffff,{map:texture()}),gold=lit(0xffb438,{metalness:.51,rou
 const base=new T.CylinderGeometry(.683,.655,.095,64),face=new T.CircleGeometry(.681,64),side=lit(0x54222b),hole=basic(0x160d1a)
 const dim=basic(0x73453b),rim=basic(0xffedb1),pinkRim=basic(0xff89c3)
 // Label and rim of a charge.
-const mashMat=[basic(0xff7a12),basic(0xffb95e)]
+const mashMat=[basic(0x12d66c),basic(0x8dffbe)]
 let layout=[],pads=[]
 const rings=new Map()
 function ring(p,r,w,mat,y=0){
@@ -781,7 +784,7 @@ const deck=basic(0xb22861),pastDeck=basic(0x561c3a),railMat=basic(0xff89c3)
 const bridge=strip(deck),pastBridge=strip(pastDeck)
 const rails=[strip(railMat),strip(railMat)],bars=[]
 // deck, walked deck, rails, walked bars, bars ahead
-const bridgeColors={hold:[0xb22861,0x561c3a,0xff89c3,0x75304b,0xffb0c7],mash:[0xb8480c,0x55230b,0xffb95e,0x7a3a14,0xffd49a]}
+const bridgeColors={hold:[0xb22861,0x561c3a,0xff89c3,0x75304b,0xffb0c7],mash:[0x0b8f4c,0x0a3d28,0x6dffae,0x14603c,0xc4ffdd]}
 // A pair of travelling highlights on the actual curved deck. The local
 // radius and angle stay attached to it through the camera turn and flex.
 const flow=new T.ShaderMaterial({
@@ -1345,7 +1348,7 @@ function frame(sec,ms,previewAge){
  shadow.position.copy(m.foot||m.pos);shadow.position.y+=.024;shadow.visible=true;shadow.material.opacity=.65*(1-m.jump)
  shadow.position.y+=act?spring(act,sec):0
  glow.position.copy(landing);glow.position.y+=.59;glow.position.z+=.58;glow.color.set(hold?pink:0xffc154)
- if(mash)glow.color.set(orange)
+ if(mash)glow.color.set(0xc9ffe0)
  glow.intensity=hold&&sec>=holding.s||mash?3.5+charge*6:hit*14*flash+energy*1.5+7*L.out
  let start=max(firstBeat-1-cycle,-1.6),until=min(lastBeat-cycle,FAR)
  const bridgeNote=layout.find(n=>n.len&&n.b+n.len>=cycle-.6&&n.b<cycle+FAR-.5)
@@ -1474,7 +1477,7 @@ function frame(sec,ms,previewAge){
  if(next){
   const d=target-b,p=pad.p.position
   const [x,y]=screen(p),r=Math.abs(screen(p.clone().add(V(.68*pad.scale,0,0)))[0]-x)
-  const c=next.mash?orange:next.len?pink:lime
+  const c=next.mash?acid:next.len?pink:lime
   if(d<1.42||busy){
    const k=cl(d/(busy?next.len:1))
    const mul=1+k*(busy?.56:.84)
@@ -1498,15 +1501,15 @@ function frame(sec,ms,previewAge){
  }
  const soon=!busy&&next?.mash&&next.b>b?next.b-b:9
  if(mash||soon<2.6){
-  // The whole frame turns orange before the hand has to move.
+  // The whole frame turns green before the hand has to move.
   const beat=still?0:(1-(b-floor(b)))**2,k=mash?1:cl((2.6-soon)*2)
-  ctx.save();ctx.strokeStyle=orange
+  ctx.save();ctx.strokeStyle=acid
   for(const [w,a] of [[64,.13],[34,.24],[12,.75]]){ctx.globalAlpha=k*a*(.55+.45*beat);ctx.lineWidth=w;ctx.strokeRect(0,0,720,1280)}
   ctx.restore()
  }
  if(mash){
   // Every tap throws a ring and rays from the dancer. The count is the hero.
-  const load=min(1,mash.hits/mash.need),pop=still?0:Math.exp(-13*max(0,sec-mashAt)),tint=mash.hits>=12?'#fff3b0':mash.hits>=8?'#ffe041':mash.hits>=mash.need?lime:orange
+  const load=min(1,mash.hits/mash.need),pop=still?0:Math.exp(-13*max(0,sec-mashAt)),tint=mash.hits>=12?'#ffffff':mash.hits>=8?'#eaff5c':mash.hits>=mash.need?'#b4ff4a':acid
   const [x,y]=screen(V(0,1,0).applyMatrix4(actor.matrixWorld))
   ctx.save();ctx.globalCompositeOperation='lighter';drawGlow(x,y,170+min(12,mash.hits)*14+60*pop,tint,.16+.3*pop,1)
   if(!still)for(const at of mashHits){
@@ -1581,13 +1584,13 @@ function frame(sec,ms,previewAge){
   const beat=still?0:(1-(b-floor(b)))**2,left=mash?cl((mash.end-sec)/(mash.end-mash.s)):cl(soon/2)
   const enter=mash||still?1:1-(1-cl((2.6-soon)*2.6))**3,k=mash?1+.07*beat:1+.05*beat
   ctx.save();ctx.translate(360-760*(1-enter),228);ctx.rotate(-.045);ctx.transform(1,0,-.16,1,0,0);ctx.scale(k,k)
-  ctx.fillStyle='#1b0716';ctx.fillRect(-322,-66,644,142);ctx.fillStyle=mash?'#ff7a12':'#ffe041';ctx.fillRect(-312,-56,624,122)
-  ctx.fillStyle=mash?'#ffe041':'#ff5a1f';ctx.fillRect(-312,52,624*left,14)
+  ctx.fillStyle='#1b0716';ctx.fillRect(-322,-66,644,142);ctx.fillStyle=mash?'#00c765':'#b9ffd8';ctx.fillRect(-312,-56,624,122)
+  ctx.fillStyle=mash?'#eaff5c':'#00c765';ctx.fillRect(-312,52,624*left,14)
   ctx.font='700 '+(mash?92:76)+'px Poster,"Microsoft YaHei",sans-serif';ctx.textAlign='center';ctx.lineJoin='round'
   ctx.lineWidth=16;ctx.strokeStyle='#1b0716';const label=mash?'狂点！！':'准备狂点 '+max(1,Math.ceil(soon-.02))
   if(mash)ctx.strokeText(label,0,34);ctx.fillStyle=mash?white:'#1b0716';ctx.fillText(label,0,mash?34:28);ctx.restore()
   const spot=screen(mash?landing:padAt(next.b).p.position)
-  ctx.save();ctx.globalAlpha=mash?1:enter;text('狂点',spot[0],min(1180,spot[1]+118),48+12*beat,mash?white:'#ffe041');ctx.restore()
+  ctx.save();ctx.globalAlpha=mash?1:enter;text('狂点',spot[0],min(1180,spot[1]+118),48+12*beat,mash?white:'#8dffbe');ctx.restore()
  } else if(!hold&&next&&next.b-b<1.68&&next.b>b){
   const line=1206
   if(next.mash);

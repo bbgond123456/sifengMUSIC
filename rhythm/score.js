@@ -25,7 +25,7 @@ export function weight(beat){
 // hint names the move an act introduces.
 export const sections=[
  {b:0,  name:'侧耳',look:[0,0,0,0],energy:.05},
- {b:32, name:'入场',look:[0,0,0,0],energy:.5,hint:'变橙就狂点　越多越炸'},
+ {b:32, name:'入场',look:[0,0,0,0],energy:.5,hint:'变绿就狂点　越多越炸'},
  {b:64, name:'霓虹',look:[0,1,0,0],energy:.72},
  {b:96, name:'静场',look:[1,0,0,0],energy:.12},
  {b:112,name:'盘旋',look:[1,0,0,0],energy:.3},
