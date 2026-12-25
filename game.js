@@ -6,7 +6,7 @@ import {concertStage} from './concert.js'
 import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
 import {loadModel} from './glb.js'
-import hitTable from './rhythm/hits.json' with {type:'json'}
+import hitData from './rhythm/hits.json' with {type:'json'}
 const $=s=>document.querySelector(s)
 async function run(){
 const g=await loadModel('BODYDATA')
@@ -63,10 +63,10 @@ let probe
 function preview(){
  try{
   wakeAudio();probe??=new AudioContext({latencyHint:'interactive'});probe.resume()
-  for(const [name,level] of style==='key'?[['drum1a',.28],['key',.32]]:style==='clap'?[['clapa',.5],['key',.13]]:[['drum1a',.5],['key',.13]]){
-   const x=probe.createBufferSource(),g=probe.createGain()
-   x.buffer=samples[name];g.gain.value=muted?0:level*vol;x.connect(g).connect(probe.destination);x.start()
-  }
+  strike(1,.62,2,true,false,2,(name,level,pitch=1)=>{
+   const x=probe.createBufferSource(),v=probe.createGain()
+   x.buffer=samples[name];x.playbackRate.value=pitch;v.gain.value=muted?0:level*vol;x.connect(v).connect(probe.destination);x.start()
+  })
  }catch{}
 }
 // Blurred canvas shadows cost a phone more than the whole 3D scene.
@@ -213,9 +213,9 @@ function soundBank(){
  // The hits are made of the song itself, one drum for every act, see
  // rhythm/hits.py. They share its colour and its room, so they sit in the mix.
  const raw=atob('HITSDATA')
- for(const [name,[from,size]] of Object.entries(hitTable)){
+ for(const [name,[from,size,gain]] of Object.entries(hitData.table)){
   const a=ac.createBuffer(1,size,44100),v=a.getChannelData(0)
-  for(let i=0,p=2*from;i<size;i++,p+=2)v[i]=((raw.charCodeAt(p)|raw.charCodeAt(p+1)<<8)<<16>>16)/32768
+  for(let i=0,p=2*from;i<size;i++,p+=2)v[i]=((raw.charCodeAt(p)|raw.charCodeAt(p+1)<<8)<<16>>16)/32000*gain
   samples[name]=a
  }
  make('cue',.07,(t,h)=>.5*sine(1480,t)*env(t,95)+.16*h*env(t,120))
@@ -224,25 +224,26 @@ function soundBank(){
  make('miss',.15,(t,h)=>.47*Math.sin(440*t+14*(1-env(t,35)))*env(t,22)+.2*h*env(t,36))
  make('tick',.09,(t,h)=>.5*sine(920,t)*env(t,56)+.2*h*env(t,80))
 }
-// F sharp major pentatonic, the scale of the song.
-const pitchOf=tone=>2**([0,2,4,7,9][tone%5]/12+floor(tone/5))
 let hitCount=0
-// Three ways to mix the same material. The song leads in all of them: a hit is
-// a little quieter than the song and grows with it from act to act.
-const styles=[['原曲鼓','drum'],['旋律','key'],['拍手','clap']]
-const trims=[.7,1.09,.92,.81,.97,.92,1.08,.56]
-let style=savedStyle(),lastStrike=-9
-function savedStyle(){try{const v=localStorage.sfHitStyle;if(styles.some(s=>s[1]===v))return v}catch{}return 'drum'}
-function strike(act,level,tone,perfect,accent,second=tone){
- level*=trims[act]*({key:.76,clap:.88}[style]??1)
- const turn=hitCount++%2?'b':'a',bend=[1,.985,1.012][hitCount%3],melody=pitchOf(tone)
- const knock=(accent?1:.86)*level
- if(style==='clap'){play('clap'+turn,1.05*knock,bend);if(accent)play('drum'+act+'a',.45*knock)}
- else play('drum'+act+turn,(style==='key'?.55:1)*knock,bend)
- // A Good only knocks. A Perfect also plays the notes the song is on.
+// Three tones out of the same material: the drum of the act, played faster and
+// so higher, under a bright note of the tune. The song leads in all of them: a
+// hit is a little quieter than the song and grows with it from act to act.
+const styles=[['高音鼓','high'],['脆敲','rim'],['亮铃','bell']]
+const recipe={high:[.85,1.55,.4,.42],rim:[.4,1.4,.5,1],bell:[.3,1.5,.42,1]}
+let style=savedStyle()
+function savedStyle(){try{const v=localStorage.sfHitStyle;if(styles.some(s=>s[1]===v))return v}catch{}return 'rim'}
+function strike(act,level,tone,perfect,accent,second=tone,out=play){
+ const [body,rate,edge,note]=recipe[style],turn=hitCount++%2?'b':'a'
+ const sing=(name,t,v,bend=1)=>out(name+t%5,v*level,bend*2**floor(t/5))
+ level*=hitData.trims[style][act]/.62
+ // A Good only knocks. A Perfect also plays the note the song is on.
+ out('body'+act+turn,(perfect?body:.85)*level,rate);out('edge'+turn,edge*level)
  if(!perfect)return
- const sing=(style==='key'?.62:.26)*level
- play('key',sing,melody);if(style==='key'||accent)play('key',.5*sing,pitchOf(second)*(second===tone?1.5:1))
+ sing(style,tone,note)
+ if(!accent)return
+ if(style==='high')sing('high',second,.2)
+ else if(style==='rim')sing('top',tone,.35)
+ else sing('bell',second,.45,second===tone?1.5:1)
 }
 function play(name,level=1,pitch=1,when=ac.currentTime,out=drums){
  const o=ac.createBufferSource(),v=ac.createGain()
@@ -312,7 +313,6 @@ function punch(n,input,release=false){
  if(bursts.length>8)bursts.shift()
  const act=sectionAt(min(beat,lastBeatIndex)),name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
  strike(act,({tail:.62,half:.52,accent:.7,tap:.62})[name]*(perfect?1:.8),n.tone,perfect,accent,n.second)
- if(name==='tail')play('key',.1,2*pitchOf(n.tone))
  if(!release&&tiers.includes(combo))play('ding',.2)
  vibrate(contactPulse(event))
 }
@@ -531,14 +531,14 @@ function down(key,event){
  if(holding)return
  let n=notes[cursor]
  // Warming up before the first note costs nothing, but it is heard.
- if(!n||s<notes[0].s-.24){play('drum0b',.2);return}
+ if(!n||s<notes[0].s-.24){play('body0b',.2,1.5);return}
  if(charging(s)===n){
   if(s>=n.end)return
   n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=acid
   mashHits.push(s);if(mashHits.length>5)mashHits.shift()
   // No upper limit: past the target every tap is a bonus. The notes climb.
   if(n.hits>n.need)score+=extraTap
-  strike(sectionAt(n.b),Math.min(.95,.5+.05*n.hits),Math.min(11,n.hits-1),true,n.hits%4===0)
+  strike(sectionAt(n.b),Math.min(.95,.5+.05*n.hits),Math.min(9,n.hits-1),true,n.hits%4===0)
   vibrate(n.hits%4===0?30:18)
   return
  }
@@ -546,14 +546,14 @@ function down(key,event){
  if(d< -windowSec-epsilon){
   const before=notes[cursor-1]
   // Fingers do not stop on the dot after a frenzy.
-  if(before?.mash&&s<before.end+.42){play('drum0b',.15);return}
+  if(before?.mash&&s<before.end+.42){play('body0b',.15,1.5);return}
   // Finding the beat again after a miss: for one second a tap that comes too
   // early costs nothing, and the next record still counts.
-  if(s-missAt<1){play('drum0b',.15);return}
+  if(s-missAt<1){play('body0b',.15,1.5);return}
   // Debounce extra fingers and never punish a single late press twice.
   if(s-pressAt<.10||s-fxAt<.105)return
   // Beginners may tap along between the notes.
-  if(easy){play('drum0b',.15);msg='';return}
+  if(easy){play('body0b',.15,1.5);msg='';return}
   strays++;combo=streak=0;if(touch)touch.c='#ff7974';stamp=fxAt=s;msg='空按';sub='等进圈';play('miss',.32);return
  }
 

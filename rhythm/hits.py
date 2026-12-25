@@ -1,4 +1,4 @@
-"""Make the hit sounds out of the song itself. Writes assets/hits.wav and rhythm/hits.json.
+"""Make the hit sounds out of the song itself. Writes assets/hits.pcm and rhythm/hits.json.
 
 Every act lends its own drum. Its hits are lined up, the part they have in
 common is kept (voices differ from hit to hit and fall away), and the cleanest
@@ -62,37 +62,57 @@ def shape(s, decay, lo=170):
     return s / np.abs(s).max()
 
 def noise(lo, hi): return band(rng.standard_normal(length + 4000), lo, hi)[2000:2000 + length]
-def room(s, wet, dark=5200, size=.09):
-    # A short room, like the one around the drums in the recording.
-    k = int(size * sr); ir = band(rng.standard_normal(k + 4000), 300, dark)[2000:2000 + k] * np.exp(-np.arange(k) / sr * 38)
-    ir[:int(.004 * sr)] = 0; w = np.convolve(s, ir)[:len(s)]
+F6 = 1479.98  # F sharp, two octaves above the middle of the tune
+degrees = [0, 2, 4, 7, 9]
+L = int(.45 * sr); T = np.arange(L) / sr
+norm = lambda s: s / np.abs(s).max()
+high = lambda s, lo: sosfiltfilt(butter(2, lo, 'high', fs=sr, output='sos'), s)
+def pad(s): return np.pad(s, (0, max(0, L - len(s))))[:L]
+def tone(f, parts): return sum(g * np.sin(2 * np.pi * f * m * T) * np.exp(-T * k) for m, g, k in parts) * np.minimum(1, T * 4000)
+def room(s, wet=.3):
+    # A short bright room, like the one around the drums in the recording.
+    k = int(.11 * sr); r = np.random.default_rng(3)
+    ir = band(r.standard_normal(k + 4000), 900, 8000)[2000:2000 + k] * np.exp(-np.arange(k) / sr * 36); ir[:180] = 0
+    w = np.convolve(s, ir)[:len(s)]
     return s + wet * w * np.sqrt((s**2).sum() / (w**2).sum())
 
-# A small bright edge so that the hit is still felt on a phone speaker.
-edge = noise(2600, 7500) * np.exp(-t * 420); edge /= np.abs(edge).max()
-edge += .5 * np.sin(2 * np.pi * 2960 * t) * np.exp(-t * 260); edge /= np.abs(edge).max()
+out, gain = {}, {}
+def keep(name, s, seconds):
+    # The gain undoes the normalizing, so the parts add up as they were designed.
+    n = int(seconds * sr); s = s[:n] * np.minimum(1, (n - np.arange(n)) / (.02 * sr))
+    gain[name] = np.abs(s).max(); out[name] = s / gain[name]
+body = [[norm(high(shape(drum(a, z, v), 30), 300)) for v in range(2)] for a, z in acts]
+for i in range(8):
+    for v in range(2): keep(f'body{i}{"ab"[v]}', body[i][v], .2)
+for v in range(2): keep('edge' + 'ab'[v], pad(norm(noise(3500, 11000) * np.exp(-t * 700))), .014)
+# Three tones, each on the five notes of the tune.
+for d in range(5):
+    f = F6 * 2**(degrees[d] / 12)
+    keep(f'high{d}', tone(f, [(1, 1, 24), (2, .35, 45)]), .2)
+    keep(f'rim{d}', room(tone(f, [(1, .9, 48), (1.5, .45, 70), (2, .55, 85), (3.01, .3, 130)])), .16)
+    keep(f'top{d}', room(tone(2 * f, [(1, 1, 60)])), .1)
+    keep(f'bell{d}', room(tone(f, [(1, .8, 15), (2, .42, 26), (3, .2, 42), (4.02, .16, 70)])), .34)
 
-out = {}
-for i, (a, z) in enumerate(acts):
-    for v in range(2):
-        s = shape(drum(a, z, v), [26, 24, 26, 24, 25, 20, 21, 20][i]) + .42 * edge
-        out[f'drum{i}{"ab"[v]}'] = s
-# Pop clap: three hands a few milliseconds apart, in the same room.
-for v in range(2):
-    s = sum(g * np.where(t >= d, 1, 0) * np.exp(-np.maximum(0, t - d) * k) for d, g, k in [(0, 1.6, 90), (.009 + .001 * v, .55, 300), (.018, .5, 30)]) * noise(850, 5200)
-    out['clap' + 'ab'[v]] = room(s / np.abs(s).max() + .3 * edge, .5)
-# Electric piano on F sharp 5: soft hammer, bell above, gone within the beat.
-T = np.arange(int(.5 * sr)) / sr; f = 739.99
-key = sum(g * np.sin(2 * np.pi * f * c * T + 1.5 * np.exp(-T * 16) * np.sin(2 * np.pi * f * c * T)) * np.exp(-T * 8.5) for c, g in [(1, .6), (1.0035, .4)])
-key += .3 * np.sin(2 * np.pi * 4 * f * T) * np.exp(-T * 42) + .22 * np.sin(2 * np.pi * 2 * f * T) * np.exp(-T * 14)
-key *= np.minimum(1, T * 1200) * np.minimum(1, (T[-1] - T) * 20)
-out['key'] = key
+# How loud each act may play each tone: a little below the song, by ear weighting.
+def loud(s):
+    S = np.abs(np.fft.rfft(s))**2; f = np.fft.rfftfreq(len(s), 1 / sr) + 1e-9
+    w = (12194**2 * f**4 / ((f**2 + 20.6**2) * np.sqrt((f**2 + 107.7**2) * (f**2 + 737.9**2)) * (f**2 + 12194**2)))**2 * 1.585
+    return 10 * np.log10((S * np.where(f < 250, w * .05, w)).sum() / len(s) + 1e-12)
+def faster(s, r): return np.interp(np.arange(0, len(s) - 1, r), np.arange(len(s)), s)
+K = int(.03 * sr); first = lambda s: np.pad(s, (0, K))[:K]
+mix = {'high': (.85, 1.55, .4, .42), 'rim': (.4, 1.4, .5, 1), 'bell': (.3, 1.5, .42, 1)}
+trims = {}
+for name, (b, r, e, m) in mix.items():
+    trims[name] = []
+    for i, (a, z) in enumerate(acts):
+        s = first(b * faster(body[i][0], r)) + first(e * out['edgea'] * gain['edgea']) + first(m * out[name + '2'] * gain[name + '2'])
+        under = np.median([loud(s) - loud(1.5 * x[int(beats[k] * sr):int(beats[k] * sr) + K]) for k in range(a, z)])
+        trims[name].append(round(float(10**((-3.2 - under) / 20)), 3))
 
 pcm, table = [], {}
 for name, s in out.items():
-    s = s / np.abs(s).max(); table[name] = [sum(map(len, pcm)), len(s)]; pcm.append((s * 32000).astype('<i2'))
+    table[name] = [sum(map(len, pcm)), len(s), round(float(gain[name]), 4)]; pcm.append((s * 32000).astype('<i2'))
 raw = np.concatenate(pcm)
-if len(sys.argv) > 2: np.savez(sys.argv[2], **{k: v / np.abs(v).max() for k, v in out.items()})
-else:
-    raw.tofile(root / 'assets/hits.pcm'); (root / 'rhythm/hits.json').write_text(json.dumps(table) + '\n')
+raw.tofile(root / 'assets/hits.pcm')
+(root / 'rhythm/hits.json').write_text(json.dumps({'table': table, 'trims': trims}) + '\n')
 print(len(raw) * 2 // 1024, 'KB')
