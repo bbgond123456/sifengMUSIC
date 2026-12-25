@@ -1,6 +1,7 @@
 import {goldLight} from './gold-light.js'
 import {goldStage} from './stage.js'
 import {createOpening,openingLength} from './intro.js'
+import {actEffect} from './acts.js'
 import {concertStage} from './concert.js'
 import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
@@ -16,8 +17,8 @@ const main=$('main'),ctx=$('#fx').getContext('2d'),white='#fffdf0',pink='#ff75bc
 const tiers=[10,50,100]
 let easy=false,practice=-1
 try{easy=localStorage.sfLevel==='easy'}catch{}
-// The 1.3.2 chart has its own maximum, so records start afresh.
-const bestKey=()=>easy?'sfBest4Easy':'sfBest4'
+// The 1.4 chart has its own maximum, so records start afresh.
+const bestKey=()=>easy?'sfBest5Easy':'sfBest5'
 // Range of the current run in beats, and its clock limits in song seconds.
 let firstBeat=0,lastBeat=lastBeatIndex,startAt=0,limit=songEnd
 function setRange(){
@@ -32,7 +33,7 @@ function setRange(){
  limit=whole||to===undefined?songEnd:toSec(lastBeat)+.75
  return list
 }
-let state='menu',muted=false,ac,bus,track,duck,drums,guide,buffer,source,origin,notes=[]
+let state='menu',muted=false,ac,bus,track,drums,guide,buffer,source,origin,notes=[]
 let score=0,earned=0,best=0,combo=0,holding=null,keys=new Set(),fxAt=-100,pressAt=-100,stamp=-100,strays=0,lock=false,bursts=[],msg='',sub='',cursor=0
 // Phones start with fewer pixels, no canvas shadows, and no cue under the
 // hit: there, the cue would only expose the latency of the speaker.
@@ -57,7 +58,7 @@ function syncOutput(){
  const {contextTime,performanceTime}=ac.getOutputTimestamp()
  const age=(performance.now()-performanceTime)/1000
  if(!(contextTime>0&&age>=0&&age<.25&&performanceTime>=inputSince))return
- const delay=ac.currentTime-contextTime-age
+ const delay=audioNow()-contextTime-age
  if(delay>=0&&delay<.5){
   // Settle during the count-in, then hardly move: a correction shifts the
   // whole picture.
@@ -217,7 +218,11 @@ function soundBank(){
 const pitchOf=tone=>2**([0,2,4,7,9][tone%5]/12+floor(tone/5))
 let hitCount=0
 // Three slightly different strikes in turn, as from a real hand.
+// The song leads. A hit stays a little below it even in its first tenth of a
+// second, and lives on its crack, not on its size.
+const trims=[.34,.47,.43,.4,.64,.42,.48,.33]
 function strike(act,level,tone,perfect,accent){
+ level*=trims[act]
  play('drum'+act,level*(accent?1:.86),[1,.955,1.05][hitCount++%3])
  // A Good only knocks. A Perfect also sings the note of the song.
  if(perfect){play('voice'+act,level*.62,pitchOf(tone));if(accent)play('voice'+act,level*.3,2*pitchOf(tone))}
@@ -292,12 +297,9 @@ function punch(n,input,release=false){
  if(bursts.length>8)bursts.shift()
  const act=sectionAt(min(beat,lastBeatIndex)),name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
  strike(act,({tail:.62,half:.52,accent:.7,tap:.62})[name]*(perfect?1:.8),n.tone,perfect,accent)
- if(name==='tail')play('tail',.34,pitchOf(n.tone)/1.5)
- else if(name==='accent')play('accent',.26)
- if(!release&&tiers.includes(combo))play('ding',.6)
- // Dip the song for a moment, so the hit cuts through a small speaker.
- const g=duck.gain,t=ac.currentTime
- g.cancelScheduledValues(t);g.setTargetAtTime(name==='half'?.72:accent?.5:.6,t,.003);g.setTargetAtTime(1,t+.045,.055)
+ if(name==='tail')play('tail',.1,pitchOf(n.tone)/1.5)
+ else if(name==='accent')play('accent',.07)
+ if(!release&&tiers.includes(combo))play('ding',.24)
  vibrate(contactPulse(event))
 }
 // The web vibration API accepts durations, not motor amplitude. A small motor
@@ -364,13 +366,13 @@ async function start(withOpening=false){
  ac=new AudioContext({latencyHint:'interactive'})
  // Play through the silent switch of an iPhone, like any game would.
  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
- bus=ac.createGain();track=ac.createGain();duck=ac.createGain()
+ bus=ac.createGain();track=ac.createGain()
  // A compressor would hold every hit back by its look-ahead. This curve is
  // straight up to .7 and rounds off above, with no delay at all.
  const clip=ac.createWaveShaper(),pre=ac.createGain(),curve=new Float32Array(4097)
  for(let i=0;i<4097;i++){const x=(i-2048)/1024,a=Math.abs(x);curve[i]=Math.sign(x)*(a<.7?a:.7+.28*Math.tanh((a-.7)/.28))}
  clip.curve=curve;pre.gain.value=.5
- track.connect(duck).connect(bus);bus.connect(pre).connect(clip).connect(ac.destination);soundBank()
+ track.connect(bus);bus.connect(pre).connect(clip).connect(ac.destination);soundBank()
  }
  // Disconnect scheduled hits from the previous attempt before resuming audio.
  drums?.disconnect();drums=ac.createGain();drums.connect(bus)
@@ -381,7 +383,7 @@ async function start(withOpening=false){
  if(opening)openingBuffer??=await ac.decodeAudioData(Uint8Array.from(atob('OPENDATA'),c=>c.charCodeAt(0)).buffer)
 
  notes=setRange();setStage();touches.length=0;bursts=[];streak=0;missAt=-100;score=combo=best=earned=strays=cursor=0;holding=null;stamp=fxAt=pressAt=mashAt=-100;keys.clear()
- bus.gain.value=muted?0:1;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=.9;drums.gain.value=vol
+ bus.gain.value=muted?0:1;track.gain.cancelScheduledValues(ac.currentTime);track.gain.value=1.5;drums.gain.value=vol
  roundOffset=offset;if(manual)clockOverride=startAt
  clockSkew=null;lastTick=-1;syncs=0;frames.count=frames.slow=frames.sum=0
  outputDelay=Math.min(.25,(ac.baseLatency||0)+(ac.outputLatency||0))+.006
@@ -390,7 +392,8 @@ async function start(withOpening=false){
   // The opening lives in negative song time, so pausing and the clock
   // need no special case.
   openingSource=ac.createBufferSource();openingSource.buffer=openingBuffer
-  openingSource.connect(track);openingSource.start(begin)
+  const level=ac.createGain();level.gain.value=.62
+  openingSource.connect(level).connect(track);openingSource.start(begin)
   begin+=openingLength
   play('thunder',.36,1,begin-openingLength+9.72);play('thunder',.6,.82,begin+landAt)
  }
@@ -506,11 +509,8 @@ function down(key,event){
  let n=notes[cursor]
  // Warming up before the first note costs nothing, but it is heard.
  if(!n||s<notes[0].s-.24){play('half',.22);return}
- // Half-beats overlap by about 86 ms. A tie still belongs to the earlier note.
- const next=notes[cursor+1]
- if(next&&s>=next.s-windowSec-epsilon&&s>(n.s+next.s)/2+epsilon){
-  judge(n,0,s,'MISS');n=next
- }
+ // Half beats overlap. Taps are taken in order: the first record still open
+ // gets the press, so a run played a little late is late, not broken.
  if(charging(s)===n){
   if(s>=n.end)return
   n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=orange
@@ -521,14 +521,15 @@ function down(key,event){
  const d=s-n.s
  if(d< -windowSec-epsilon){
   const before=notes[cursor-1]
-  if(before?.mash&&s<before.end+.4){play('half',.22);return}
+  // One tap too many at the end of a run or a charge is free.
+  if(before&&(before.mash&&s<before.end+.4||before.run&&s<before.s+.34)){play('half',.16);return}
   // Debounce extra fingers and never punish a single late press twice.
   if(s-pressAt<.10||s-fxAt<.105)return
   strays++;combo=streak=0;if(touch)touch.c='#ff7974';stamp=fxAt=s;msg='空按';sub='等进圈';play('miss',.32);return
  }
 
  if(touch)touch.c=lime
- n.err=d;let q=Math.abs(d)<=perfectSec+epsilon?1:.65
+ n.err=d;let q=Math.abs(d)<=(n.run?.11:perfectSec)+epsilon?1:.65
  if(n.len){holding=n;n.id=key;n.q=q;n.double=n.len>1&&q===1&&streak>=3;n.inner=1;n.roll=n.len>1?toSec(n.b+1):Infinity;stamp=s;msg='HOLD';sub='';punch(n,s);rising(n)}
  else judge(n,q,s)
 }
@@ -669,7 +670,7 @@ function record(n,small){
  mesh(p,label,kind?kind[0]:h?hot:n.burst?quick:gold,0,.005).rotation.x=-PI/2
  mesh(p,spindle,hole,0,.01).rotation.x=-PI/2
  ring(p,.21,.005,rim,.012)
- return {p,n,band,rim:kind?kind[1]:h?pinkRim:null,scale:small?.62:1}
+ return {p,n,band,rim:kind?kind[1]:h?pinkRim:null,scale:small?.76:1}
 }
 // The jump that leaves each record. Four whole steps in a row share one
 // continuous phrase. Wide gaps turn into long, high leaps.
@@ -986,6 +987,19 @@ function lookAt(b){
  const out=max(smooth((b-30.1)/.5)*(b<32?1:0),smooth((b-160.7)/.6)*(b<164?1:0))
  return {i,w,energy,dim:dim*(1-.84*out),out}
 }
+// The gold leaf in the air behaves differently in every act: it hangs, falls,
+// streaks past, floats up, is caught in the well, or drifts down as confetti.
+const airs=[[1,1,.11,0,1],[1.1,1,.2,0,1],[.8,3.4,.5,0,1.05],[1.5,.6,-.16,0,1],[1.1,1.4,.1,.17,.92],[.9,5,1.1,0,1],[1.2,1.6,.35,.03,1.05],[1.9,.8,.22,.01,1]]
+function airAt(b){
+ // Integrate speeds from act to act, so nothing jumps when they change.
+ const i=sectionAt(max(0,b)),t=smooth((b-sections[i].b)/2),now=airs[i],was=airs[max(0,i-1)],mix=j=>was[j]*(1-t)+now[j]*t
+ let fall=0,spin=0
+ for(let j=0;j<=i;j++){
+  const end=j===i?b:sections[j+1].b,span=end-sections[j].b
+  fall+=airs[j][2]*span;spin+=airs[j][3]*span
+ }
+ return {size:mix(0),long:mix(1),wide:mix(4),fall,spin}
+}
 function environment(b,cycle,power,now,energy,L){
  const alt=cycle*rise,dark=1-L.dim
  const lamp=.3+.7*L.dim
@@ -999,11 +1013,12 @@ function environment(b,cycle,power,now,energy,L){
   const beat=floor(b),thump=beat>=0&&beat<=lastBeatIndex?weight(beat)*Math.exp(-9*(b-beat)):0
   membrane.position.y=.05+.14*power+(.074+energy*.14)*(1-.7*dark)*thump
  }
+ const air=airAt(b)
  dust.rotation.y=-.15*cycle+now*.035;dust.position.y=-2*sin(cycle*.26)
  for(let i=0;i<96;i++){
-  let a=i*74.31+cycle*.09+.06*now,r=3.2+sin(i*.38)
-  dummy.position.set(r*sin(a),((i*3.751+6000-alt-now*.24)%12)-3,r*cos(a))
-  dummy.scale.set(.34,i%7?1:2.2,.65)
+  let a=i*74.31+cycle*.09+.06*now+air.spin,r=(3.2+sin(i*.38))*air.wide
+  dummy.position.set(r*sin(a),((i*3.751+6000-alt-air.fall)%12)-3,r*cos(a))
+  dummy.scale.set(.34*air.size,(i%7?1:2.2)*air.size*air.long,.65*air.size)
   dummy.scale.multiplyScalar(1-smooth((dummy.position.z-1.1)/.9))
   dummy.rotation.set(i+now,i*.3+now*1.21,i*.91)
   dummy.updateMatrix();shards.setMatrixAt(i,dummy.matrix)
@@ -1359,6 +1374,14 @@ function frame(sec,ms,previewAge){
   text(ready?'松手':'按住',x,y+91,ready?34:29,ready?lime:white)
   ctx.restore()
  }
+ // A run shows all its rings from the start, so the hand can read the rhythm
+ // before the first tap instead of chasing one ring after another.
+ for(let j=guideIndex+1;!busy&&notes[j]?.burst>1&&notes[j].b-b<1.42;j++){
+  const {p}=padAt(notes[j].b),d=notes[j].b-b,[x,y]=screen(p.position),radius=.68*p.scale.x,grow=1+.84*cl(d)
+  ctx.save();ctx.globalAlpha=.78*cl((1.42-d)*5);ctx.strokeStyle='#7ffcf0';ctx.lineWidth=4
+  ctx.beginPath();discPath(p.position,radius*grow);ctx.stroke()
+  text(notes[j].burst,x,y+9,26,white);ctx.restore()
+ }
  // Project the same radius as the actual vinyl. No independent HUD timing lane.
  if(next){
   const d=target-b,p=pad.p.position
@@ -1429,6 +1452,7 @@ function frame(sec,ms,previewAge){
    }
   }
  }
+ if(!still)actEffect(ctx,phase,elapsed,flash)
  sectionCard(phase,elapsed,still)
  if(opening&&sec<1.4){
   // Lightning drops the dancer onto the first record.

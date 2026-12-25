@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {weight} from './rhythm/score.js'
+import {weight,sections,lastBeatIndex} from './rhythm/score.js'
 
 // Sample the plate in screen space before rendering the actual staircase.
 // All coordinates below are relative to stage0.webp, measured from top left.
@@ -8,7 +8,7 @@ export async function concertStage(scene,image,light=false){
  const plate=new T.Texture(image)
  plate.needsUpdate=true
  const uniforms={
-  look:{value:new T.Vector4()},dim:{value:1},plate:{value:plate},beat:{value:0},drive:{value:0},gain:{value:0},
+  look:{value:new T.Vector4()},act:{value:0},shift:{value:1},climb:{value:0},dim:{value:1},plate:{value:plate},beat:{value:0},drive:{value:0},gain:{value:0},
   rush:{value:0},charge:{value:0},zoom:{value:1},offset:{value:new T.Vector2()}
  }
  const mat=new T.ShaderMaterial({
@@ -26,7 +26,108 @@ export async function concertStage(scene,image,light=false){
    uniform vec4 look; // night, neon, sunrise, daylight
    uniform float dim,beat,drive,gain,rush,charge,zoom;
    const vec2 aspect=vec2(.5625,1.);
+   uniform int act;
+   uniform float shift,climb;
    float bell(float x){return exp(-x*x);}
+   float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+   float noise(vec2 p){
+    vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
+   }
+   float fbm(vec2 p){return .54*noise(p)+.28*noise(p*2.1+3.7)+.18*noise(p*4.3+9.1);}
+   // A place of its own for every act, grown from noise and the beat. Light is
+   // added behind the stage; nothing here is an image.
+   vec3 place(int id,vec2 uv){
+    vec2 v=(uv-vec2(.5,.3))*aspect;
+    float r=length(v),a=atan(v.y,v.x),kick=drive;
+    if(id==0){
+     // Inside the ear: soft folds of the canal, pulled inwards.
+     float w=r+.055*fbm(vec2(a*1.6,r*5.-beat*.12));
+     float fold=pow(.5+.5*sin(w*58.-beat*1.5708),7.);
+     return vec3(1.,.52,.16)*fold*(.24+.5*kick)*smoothstep(.05,.22,r);
+    }
+    if(id==1){
+     // Theatre: drapes breathe, a chase of bulbs runs round the frame.
+     float drape=sin(uv.x*46.+2.4*sin(uv.y*4.2+beat*.7854));
+     vec3 c=vec3(.72,.07,.05)*pow(.5+.5*drape,3.)*smoothstep(.08,.42,abs(uv.x-.5))*(.72+.5*kick);
+     vec2 e=min(uv,1.-uv)*vec2(.5625,1.);float side=min(e.x,e.y);
+     float along=(e.x<e.y?uv.y:uv.x*.5625)*26.;
+     float bulb=bell((side-.034)*62.)*bell((fract(along)-.5)*3.6);
+     return c+vec3(1.,.76,.3)*bulb*(.25+1.2*step(.66,fract((floor(along)-floor(beat*4.))/3.)));
+    }
+    if(id==2){
+     // Neon city: a grid rushes past above and below the horizon.
+     float h=uv.y-.33,z=.085/max(abs(h),.006);
+     vec2 g=vec2((uv.x-.5)*z*7.,z*3.2+beat*(h>0.?1.:.5));
+     vec2 q=abs(fract(g)-.5);
+     float px=.03+.012*z;
+     float line=smoothstep(.5-px,.5,q.x)+smoothstep(.5-px,.5,q.y);
+     vec3 c=mix(vec3(.15,.75,1.),vec3(1.,.16,.72),step(0.,h))*line*smoothstep(.02,.3,abs(h))*(.34+.5*kick);
+     // The skyline is an equalizer.
+     float col=floor(uv.x*22.),top=.05+.17*hash(vec2(col,floor(beat*2.)))*(.55+kick)*smoothstep(.1,.42,abs(uv.x-.5));
+     float tower=step(0.,.33-uv.y)*step(.33-uv.y,top)*step(.16,fract(uv.x*22.))*step(.25,fract(uv.y*70.));
+     return c+vec3(.9,.3,1.)*tower*.62;
+    }
+    if(id==3){
+     // Under water: caustics drift, bubbles climb.
+     vec2 q=uv*vec2(4.2,7.)+vec2(0.,beat*.05);
+     q+=.9*vec2(noise(q+beat*.13),noise(q+7.-beat*.11));
+     float c1=1.-abs(2.*noise(q*1.5)-1.),c2=1.-abs(2.*noise(q*1.5+4.+beat*.1)-1.);
+     float net=pow(c1*c2,5.);
+     vec2 b=vec2(uv.x*7.,uv.y*9.+beat*.42);vec2 id2=floor(b),f=fract(b)-.5;
+     float k=hash(id2),d=length(f-vec2(.25*sin(beat*.8+k*9.),.0))*1.;
+     float bubble=step(.72,k)*(bell((d-.17*k)*34.)+.5*bell((length(f-vec2(-.05,.06)))*26.));
+     return vec3(.16,.62,1.)*net*1.15+vec3(.6,.9,1.)*bubble*.5;
+    }
+    if(id==4){
+     // The well: a spiral that tightens and spins up over the whole act.
+     float s=a/6.2832*5.+log(r+.03)*(1.6+2.2*climb)-beat*(.18+.42*climb);
+     float arm=pow(.5+.5*sin(6.2832*s),4.),fine=pow(.5+.5*sin(6.2832*(s*3.+noise(v*9.))),9.);
+     vec3 c=mix(vec3(.12,.5,1.),vec3(.95,.18,.85),climb);
+     return c*(arm*.42+fine*.4)*(.45+.7*climb+.7*kick)*smoothstep(.03,.24,r);
+    }
+    if(id==5){
+     // Dawn: we rise through a sea of cloud.
+     vec2 q=vec2(uv.x*3.1,uv.y*4.6-beat*.34);
+     float c=fbm(q+vec2(.5*noise(q*.8+beat*.06),0.));
+     float bank=smoothstep(.46,.78,c);
+     float lit2=smoothstep(.46,.78,fbm(q+vec2(.05,-.16)));
+     vec3 cloud=mix(vec3(1.,.42,.26),vec3(1.,.83,.52),clamp(bank-lit2+.6,0.,1.));
+     float streak=pow(hash(vec2(floor(uv.x*90.),3.)),18.)*smoothstep(.0,.5,fract(uv.y*.7+beat*.9+hash(vec2(floor(uv.x*90.),8.))));
+     return cloud*bank*(.42+.2*kick)+vec3(1.,.8,.45)*streak*.9;
+    }
+    if(id==6){
+     // High noon: a mandala of light turns in the open sky.
+     float n=12.,k=abs(fract(a/6.2832*n+beat*.03125)-.5)*2.;
+     float petal=0.;
+     for(int j=0;j<3;j++){
+      float f=float(j),m=abs(fract(a/6.2832*(n-2.*f)+(mod(f,2.)*2.-1.)*beat*.045)-.5)*2.;
+      petal+=bell((r-.17-.15*f-.075*m*m-.02*kick)*58.);
+     }
+     float ray=pow(k,9.)*smoothstep(.1,.5,r);
+     return vec3(1.,.9,.6)*petal*(.42+.6*kick)+vec3(1.,.72,.3)*ray*(.16+.34*kick);
+    }
+    // Curtain call: lanterns float away into the night.
+    vec3 c=vec3(0.);
+    for(int j=0;j<3;j++){
+     float f=float(j),sc=5.+3.*f;vec2 q=vec2(uv.x*sc*.72+.2*sin(beat*.2+f),uv.y*sc+beat*(.10+.05*f));
+     vec2 i=floor(q);float h=hash(i+f*17.);vec2 o=fract(q)-.5-.24*vec2(sin(h*40.),cos(h*31.));
+     c+=mix(vec3(1.,.55,.16),vec3(1.,.86,.5),h)*step(.55,h)*exp(-dot(o,o)*46.)*(.55+.45*sin(beat*1.5708+h*20.));
+    }
+    return c*.75;
+   }
+   // The new place opens over the old one, each time in another shape.
+   float opening(int id,vec2 uv){
+    vec2 v=(uv-vec2(.45,.45))*aspect;float r=length(v),a=atan(v.y,v.x);
+    float d=r;
+    if(id==1)d=abs(uv.x-.5)*1.1;
+    else if(id==2)d=.5*(uv.x+uv.y)*.86+.05*step(.5,fract(uv.y*12.));
+    else if(id==3)d=r+.03*sin(a*5.+beat*3.);
+    else if(id==4)d=r*.55+.42*fract(a/6.2832+r*1.4);
+    else if(id==5)d=(1.-uv.y)*.8+.05*noise(vec2(uv.x*9.,beat));
+    else if(id==6)d=r*(.8+.22*cos(a*12.));
+    return d;
+   }
    vec3 sampleStage(vec2 p){return texture2D(plate,vec2(p.x,1.-p.y)).rgb;}
    // The two fixtures sit on the upper balcony. Their cones fan out in
    // the haze and fall off behind the landing zone.
@@ -77,8 +178,8 @@ export async function concertStage(scene,image,light=false){
     }
     // Four treatments of the same 2D plate. Re-light the cabinets
     // from luminance while retaining the gold of the ear at the top.
-    float act=look.x+look.y+look.z+look.w;
-    if(act>.001){
+    float relight=look.x+look.y+look.z+look.w;
+    if(relight>.001){
      float night=look.x,disco=look.y,dawn=look.z,day=look.w;
      float l=dot(src,vec3(.4,.48,.12));
      float edges=smoothstep(.15,.48,abs(uv.x-.5));
@@ -116,11 +217,22 @@ export async function concertStage(scene,image,light=false){
      light+=vec3(1.,.80,.42)*disk*(1.-tower)*(.42+.14*drive);
      light+=vec3(1.,.72,.30)*edges*gain*.42*speed;
      vec3 relit=cool*night+club*disco+sunrise*dawn+light*day;
-     float mixIn=min(1.,act);
+     float mixIn=min(1.,relight);
      c=mix(c,relit/max(.001,mixIn),mixIn*(1.-ear*.86));
      c+=gain*(1.-day)*(spot(p,-1.,vec3(.37,.73,1.))+spot(p,1.,vec3(1.,.48,.71)))*.57;
      c+=vec3(1.,.82,.49)*(wave*.4+rush*.18);
     }
+    // Keep the pattern quiet where the dancer moves and the records arrive.
+    float quiet=1.-.66*bell(length((uv-vec2(.47,.56))*vec2(2.1,2.9)));
+    vec3 here=place(act,uv);
+    if(shift<1.&&act>0){
+     float front=shift*1.12-.04,edge=opening(act,uv)-front;
+     here=mix(here,place(act-1,uv),smoothstep(-.02,.02,edge));
+     here+=mix(vec3(1.,.82,.46),vec3(.6,.85,1.),look.x)*bell(edge*(28.+30.*shift))*(1.-shift)*1.5;
+    }
+    // On a bright sky the pattern has to colour the light, not add to it.
+    c*=1.-look.w*quiet*(vec3(.12,.12,.10)+vec3(.05,.42,.8)*min(1.,1.5*here.r));
+    c+=here*quiet*(.30+.95*gain)*(1.-.45*tower)*(1.-.75*ear);
     // Preserve contrast behind the score and the playable foreground.
     c*=.64+.36*smoothstep(0.,.17,uv.y);
     c*=1.-.33*smoothstep(.42,.98,uv.y)*(1.-.45*look.w);
@@ -156,6 +268,10 @@ export async function concertStage(scene,image,light=false){
   const beat=Math.floor(b),t=b-beat
   uniforms.look.value.set(...view.w)
   uniforms.dim.value=view.dim
+  const act=view.i,from=sections[act].b,to=sections[act+1]?.b??lastBeatIndex
+  uniforms.act.value=act
+  uniforms.shift.value=still||!act?1:Math.max(0,Math.min(1,(b-from)/1.7))
+  uniforms.climb.value=Math.max(0,Math.min(1,(b-from)/(to-from)))
   uniforms.beat.value=still?0:b
   uniforms.gain.value=level
   uniforms.charge.value=hold*level

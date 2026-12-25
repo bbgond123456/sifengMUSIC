@@ -84,9 +84,9 @@ function cases(notes){
  // 2 半拍：前一拍稍晚，后一拍准点。前一拍的按键不能算到后一拍头上
  for(const b of notes.filter((n,i)=>n.b%1&&notes[i-1].b===Math.floor(n.b)).map(n=>Math.floor(n.b)).filter((_,i)=>i%5===0)){
   const k=i(b),[n,m]=[notes[k],notes[k+1]]
-  for(const [ms,d] of [[80,100],[80,150],[110,100]]){
+  for(const [ms,d] of [[80,100],[80,150],[110,100],[140,100]]){
    const at=n.s+ms/1000
-   put('半拍',`${b} 与 ${b}.5 拍，前拍 +${ms} ms 延迟 ${d} ms，后拍准点`,{grades:[expected(ms),1]},
+   put('半拍',`${b} 与 ${b}.5 拍，前拍 +${ms} ms 延迟 ${d} ms，后拍准点`,{grades:[ms<=110?1:.65,1]},
     {events:PRESS(at,.02),late:PRESS(m.s,.02),wake:at+d/1000,focus:[k,k+1],from:n.s-.2,until:m.s+.33})
   }
  }

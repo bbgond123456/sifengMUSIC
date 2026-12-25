@@ -78,7 +78,7 @@ function song(notes,errors,stalled){
   stalls.push([at-.008,at+.1])
   if(n.len&&!n.mash)stalls.push([n.end-.066,n.end+.04])
  })
- const grades=errors.map((e,i)=>e==null?0:notes[i].mash?1:expected(e))
+ const grades=errors.map((e,i)=>e==null?0:notes[i].mash?1:notes[i].run&&Math.abs(e)<=110?1:expected(e))
  return {events,stalls,want:{grades,...tally(grades,notes.map(n=>n.len)),strays:0}}
 }
 const random=seed=>()=>{seed=seed*48271%2147483647;return seed/2147483647}
@@ -91,7 +91,7 @@ if(require.main===module)(async()=>{
  const boot=async query=>{
   await p.goto('http://localhost/index.html'+query+'#qa')
   for(let i=0;i<600&&!await p.evaluate(()=>{V.tick();return !!window.qa&&!document.querySelector('#go').disabled});i++)await p.waitForTimeout(50)
-  await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need})=>({b,s,len,end,mash,need})))
+  await p.evaluate(()=>V.start());return p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need,run})=>({b,s,len,end,mash,need,run})))
  }
  const check=(group,label,got,want,extra=[])=>{
   const bad=[...extra]
@@ -119,7 +119,7 @@ if(require.main===module)(async()=>{
  // 1 整局计分
  await whole('整局计分','无卡顿，全部准点',notes,all(0),()=>false,118)
  await whole('整局计分','每拍卡顿，全部 +60 ms（满分）',notes,all(60),every,118)
- await whole('整局计分','每拍卡顿，全部 +105 ms（全 Good）',notes,all(105),every,118)
+ await whole('整局计分','每拍卡顿，全部 +105 ms（连点仍为 Perfect）',notes,all(105),every,118)
  await whole('整局计分','每拍卡顿，隔五拍漏一拍',notes,notes.map((_,i)=>i%5===4?null:60),every,118)
  for(let seed=1;seed<=2;seed++){
   const r=random(seed*7919),fast=i=>notes.some((n,j)=>Math.abs(j-i)===1&&Math.abs(n.s-notes[i].s)<.3)
@@ -180,7 +180,7 @@ if(require.main===module)(async()=>{
  },base)
  // 4 轻松难度
  await p.evaluate(()=>{V.to(200);for(let i=0;i<4;i++){V.tick();V.pass(16)}document.querySelector('#again').click();document.querySelector('[data-level=easy]').click()})
- await p.evaluate(()=>V.start());notes=await p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need})=>({b,s,len,end,mash,need})))
+ await p.evaluate(()=>V.start());notes=await p.evaluate(()=>qa.notes.map(({b,s,len,end,mash,need,run})=>({b,s,len,end,mash,need,run})))
  await whole('轻松难度','每拍卡顿，全部 +60 ms（满分）',notes,all(60),every,118)
  const await0=await p.evaluate(()=>V.late);await br.close()
 
