@@ -6,6 +6,7 @@ import {concertStage} from './concert.js'
 import {lastBeatIndex,songEnd,toSec,toBeat,weight,chart,sections,sectionAt} from './rhythm/score.js'
 import * as T from 'three'
 import {loadModel} from './glb.js'
+import hitTable from './rhythm/hits.json' with {type:'json'}
 const $=s=>document.querySelector(s)
 async function run(){
 const g=await loadModel('BODYDATA')
@@ -44,7 +45,13 @@ function savedVolume(){
 }
 // Loudness of the hits, chosen on the front page, while paused, or with the slider.
 const volumes=[['小',.5],['中',1],['大',1.8],['特大',2.8]]
-const volumeRow=()=>'<div id="volume"><span>点击音</span>'+volumes.map(([name,v])=>'<button data-volume="'+v+'" aria-pressed="'+(Math.abs(vol-v)<.01)+'">'+name+'</button>').join('')+'</div>'
+const volumeRow=()=>'<div id="volume"><span>点击音</span>'+volumes.map(([name,v])=>'<button data-volume="'+v+'" aria-pressed="'+(Math.abs(vol-v)<.01)+'">'+name+'</button>').join('')+'</div>'+
+ '<div id="style"><span>音色</span>'+styles.map(([name,id])=>'<button data-style="'+id+'" aria-pressed="'+(style===id)+'">'+name+'</button>').join('')+'</div>'
+function setStyle(id){
+ style=id
+ try{localStorage.sfHitStyle=id}catch{}
+ for(const b of document.querySelectorAll('[data-style]'))b.setAttribute('aria-pressed',b.dataset.style===id)
+}
 function setVolume(v){
  vol=v
  if(drums)drums.gain.value=v
@@ -56,7 +63,7 @@ let probe
 function preview(){
  try{
   wakeAudio();probe??=new AudioContext({latencyHint:'interactive'});probe.resume()
-  for(const [name,level] of [['drum1',.4],['voice1',.25]]){
+  for(const [name,level] of style==='key'?[['drum1a',.28],['key',.32]]:style==='clap'?[['clapa',.5],['key',.13]]:[['drum1a',.5],['key',.13]]){
    const x=probe.createBufferSource(),g=probe.createGain()
    x.buffer=samples[name];g.gain.value=muted?0:level*vol;x.connect(g).connect(probe.destination);x.start()
   }
@@ -202,44 +209,15 @@ function soundBank(){
   samples[n]=a
  }
  const env=(t,k)=>Math.exp(-k*t),sine=(f,t)=>Math.sin(TAU*f*t)
- // Crisp means three things here: loudest within the first millisecond, most of
- // it between 2 and 5 kHz, and gone in a tenth of a second. A phone speaker is
- // loud there too. Every act strikes another material; the snap stays the same.
  const bell=(f,t,k)=>(sine(f,t)+.4*sine(2.01*f,t)*env(t,k*.7)+.2*sine(3.03*f,t)*env(t,k*1.6))*env(t,k)*Math.min(1,t*3000)
- const slide=(f0,f1,k,t)=>Math.sin(TAU*(f1*t+(f0-f1)*(1-env(t,k))/k))
- const ring=(t,...parts)=>{let v=0;for(const [f,level,k] of parts)v+=level*sine(f,t)*env(t,k);return v}
- const snap=(t,h)=>ring(t,[2350,.5,150],[3480,.62,170],[4700,.42,230],[6900,.2,380])+.32*h*env(t,650)
- // Noise with its middle at 3.2 kHz, for hands and snares.
- let low=0;const hiss=(t,z)=>(low+=.22*(z-low),5*low*sine(3200,t))
- make('tap',.12,(t,h)=>.8*snap(t,h)+.5*ring(t,[1976,1,42],[3960,.35,90]))
- make('accent',.2,(t,h,z)=>snap(t,h)+.6*hiss(t,z)*env(t,70)+.7*slide(330,150,50,t)*env(t,42))
- make('half',.1,(t,h)=>.6*snap(t,h)+.5*ring(t,[2489,1,70]))
- make('tail',.5,(t,h)=>.8*snap(t,h)+.5*bell(2217,t,18)+(t>.05?.6*bell(2960,t-.05,14):0))
- const drum=[
-  (t,h)=>.75*snap(t,h)+.75*ring(t,[1976,1,60],[2990,.4,95]),                                       // temple block
-  (t,h)=>.8*snap(t,h)+.7*ring(t,[2620,1,80],[3890,.6,110])+(t>.011?.55*snap(t-.011,h):0),           // bamboo clappers
-  (t,h,z)=>.75*snap(t,h)+.95*hiss(t,z)*(env(t,120)+(t>.01?.4*env(t-.01,85):0)),                     // hand clap
-  (t,h)=>.6*snap(t,h)+.8*ring(t,[1988,.8,24],[4021,.45,45],[5960,.15,90]),                          // glass
-  (t,h)=>.85*snap(t,h)+.85*ring(t,[2349,1,75],[3520,.6,120])+.14*slide(420,190,60,t)*env(t,60),     // opera clapper
-  (t,h,z)=>.8*snap(t,h)+.55*hiss(t,z)*env(t,75)+.4*ring(t,[3170,1,32],[4270,.8,40],[5390,.5,52]),   // small cymbal
-  (t,h)=>.8*snap(t,h)+.7*ring(t,[2637,1.2,26],[2652,.3,26],[5310,.4,60]),                             // finger bells
-  (t,h)=>.6*snap(t,h)+.75*ring(t,[2349,1,55],[4730,.4,90])                                          // finger snap
- ]
- // Plucked strings, quick and bright. The upper partials carry them, so the
- // note is still the note of the song but it speaks where the ear is sharpest.
- const F=740,string=(f,t,k,parts)=>{let v=0;for(let j=0;j<parts.length;j++)v+=parts[j]*sine(f*(j+1)*(1+.0004*j*j),t)*env(t,k*(1+.35*j));return v}
- const voice=[
-  t=>string(F,t,15,[.55,.6,.5,.22]),                                                                // small lute
-  t=>string(F,t,17,[.45,.65,.6,.4,.22]),                                                            // moon lute
-  t=>.6*(string(F*.997,t,15,[.5,.6,.55,.4,.3,.2])+string(F*1.004,t,15,[.5,.6,.55,.4,.3,.2])),       // neon double string
-  t=>ring(t,[2*F,.75,11],[4*F+18,.4,20],[F,.35,9]),                                                 // glass
-  t=>string(F,t,20,[.4,.75,.5,.45,.3])*(1+.3*sine(31,t)*env(t,30)),                                 // sanxian
-  t=>1.1*Math.tanh(1.5*string(F,t,13,[.5,.6,.6,.45,.35,.25])),                                      // full pick
-  t=>ring(t,[2*F,.7,12],[3*F+9,.5,16],[F,.4,10],[5.02*F,.25,30]),                                   // chime
-  t=>string(F,t,8,[.6,.55,.3,.12])                                                                  // zither
- ]
- drum.forEach((fn,i)=>make('drum'+i,.2,fn))
- voice.forEach((fn,i)=>make('voice'+i,i===3||i===7?.6:.36,t=>fn(t)*Math.min(1,t*3000)))
+ // The hits are made of the song itself, one drum for every act, see
+ // rhythm/hits.py. They share its colour and its room, so they sit in the mix.
+ const raw=atob('HITSDATA')
+ for(const [name,[from,size]] of Object.entries(hitTable)){
+  const a=ac.createBuffer(1,size,44100),v=a.getChannelData(0)
+  for(let i=0,p=2*from;i<size;i++,p+=2)v[i]=((raw.charCodeAt(p)|raw.charCodeAt(p+1)<<8)<<16>>16)/32768
+  samples[name]=a
+ }
  make('cue',.07,(t,h)=>.5*sine(1480,t)*env(t,95)+.16*h*env(t,120))
  make('ding',.4,(t,h)=>.36*bell(1480,t,9)+.3*bell(2217,t,12)+.12*h*env(t,50))
  make('thunder',1.5,(t,h)=>(.9*h*(env(t,26)+.35*env(t,3.4)*(.5+.5*Math.sin(47*t+9*Math.sin(13*t))))+.9*Math.sin(TAU*(46*t+34*(1-env(t,9))/9))*env(t,3.6)))
@@ -249,15 +227,22 @@ function soundBank(){
 // F sharp major pentatonic, the scale of the song.
 const pitchOf=tone=>2**([0,2,4,7,9][tone%5]/12+floor(tone/5))
 let hitCount=0
-// Three slightly different strikes in turn, as from a real hand.
-// The song leads. A hit stays a little below it even in its first tenth of a
-// second, and lives on its crack, not on its size.
-const trims=[.49,.56,.58,.42,.57,.48,.47,.35]
-function strike(act,level,tone,perfect,accent){
- level*=trims[act]
- play('drum'+act,level*(accent?1:.86),[1,.955,1.05][hitCount++%3])
- // A Good only knocks. A Perfect also sings the note of the song.
- if(perfect){play('voice'+act,level*.62,pitchOf(tone));if(accent)play('voice'+act,level*.3,2*pitchOf(tone))}
+// Three ways to mix the same material. The song leads in all of them: a hit is
+// a little quieter than the song and grows with it from act to act.
+const styles=[['原曲鼓','drum'],['旋律','key'],['拍手','clap']]
+const trims=[.7,1.09,.92,.81,.97,.92,1.08,.56]
+let style=savedStyle(),lastStrike=-9
+function savedStyle(){try{const v=localStorage.sfHitStyle;if(styles.some(s=>s[1]===v))return v}catch{}return 'drum'}
+function strike(act,level,tone,perfect,accent,second=tone){
+ level*=trims[act]*({key:.76,clap:.88}[style]??1)
+ const turn=hitCount++%2?'b':'a',bend=[1,.985,1.012][hitCount%3],melody=pitchOf(tone)
+ const knock=(accent?1:.86)*level
+ if(style==='clap'){play('clap'+turn,1.05*knock,bend);if(accent)play('drum'+act+'a',.45*knock)}
+ else play('drum'+act+turn,(style==='key'?.55:1)*knock,bend)
+ // A Good only knocks. A Perfect also plays the notes the song is on.
+ if(!perfect)return
+ const sing=(style==='key'?.62:.26)*level
+ play('key',sing,melody);if(style==='key'||accent)play('key',.5*sing,pitchOf(second)*(second===tone?1.5:1))
 }
 function play(name,level=1,pitch=1,when=ac.currentTime,out=drums){
  const o=ac.createBufferSource(),v=ac.createGain()
@@ -326,10 +311,9 @@ function punch(n,input,release=false){
  bursts.push(event)
  if(bursts.length>8)bursts.shift()
  const act=sectionAt(min(beat,lastBeatIndex)),name=release?'tail':n.b%1?'half':accent||n.len?'accent':'tap'
- strike(act,({tail:.62,half:.52,accent:.7,tap:.62})[name]*(perfect?1:.8),n.tone,perfect,accent)
- if(name==='tail')play('tail',.1,pitchOf(n.tone)/1.5)
- else if(name==='accent')play('accent',.07)
- if(!release&&tiers.includes(combo))play('ding',.24)
+ strike(act,({tail:.62,half:.52,accent:.7,tap:.62})[name]*(perfect?1:.8),n.tone,perfect,accent,n.second)
+ if(name==='tail')play('key',.1,2*pitchOf(n.tone))
+ if(!release&&tiers.includes(combo))play('ding',.2)
  vibrate(contactPulse(event))
 }
 // The web vibration API accepts durations, not motor amplitude. A small motor
@@ -374,7 +358,8 @@ function ui(){
 }
 $('#parts').innerHTML='<b>从哪一段开始</b>'+['全曲',...sections.map(p=>p.name)].map((name,i)=>'<button data-part="'+(i-1)+'">'+name+'</button>').join('')
 $('section').addEventListener('click',e=>{
- const b=e.target.closest('[data-level],[data-practice],[data-part],[data-volume]')
+ const b=e.target.closest('[data-level],[data-practice],[data-part],[data-volume],[data-style]')
+ if(b?.dataset.style){setStyle(b.dataset.style);preview();return}
  if(b?.dataset.volume){
   setVolume(+b.dataset.volume);preview()
   const slider=$('#panel input');slider.value=100*vol;slider.previousElementSibling.value=Math.round(100*vol)+'%'
@@ -546,7 +531,7 @@ function down(key,event){
  if(holding)return
  let n=notes[cursor]
  // Warming up before the first note costs nothing, but it is heard.
- if(!n||s<notes[0].s-.24){play('half',.22);return}
+ if(!n||s<notes[0].s-.24){play('drum0b',.2);return}
  if(charging(s)===n){
   if(s>=n.end)return
   n.hits++;mashAt=s;pressAt=s;if(touch)touch.c=acid
@@ -561,11 +546,14 @@ function down(key,event){
  if(d< -windowSec-epsilon){
   const before=notes[cursor-1]
   // Fingers do not stop on the dot after a frenzy.
-  if(before?.mash&&s<before.end+.42){play('half',.16);return}
+  if(before?.mash&&s<before.end+.42){play('drum0b',.15);return}
+  // Finding the beat again after a miss: for one second a tap that comes too
+  // early costs nothing, and the next record still counts.
+  if(s-missAt<1){play('drum0b',.15);return}
   // Debounce extra fingers and never punish a single late press twice.
   if(s-pressAt<.10||s-fxAt<.105)return
   // Beginners may tap along between the notes.
-  if(easy){play('half',.16);msg='';return}
+  if(easy){play('drum0b',.15);msg='';return}
   strays++;combo=streak=0;if(touch)touch.c='#ff7974';stamp=fxAt=s;msg='空按';sub='等进圈';play('miss',.32);return
  }
 
@@ -581,6 +569,11 @@ function release(key,event){
  }
  if(state!='play'||!holding||holding.id!==key)return
  const s=inputTime(event),ok=canRelease(holding,s)
+ // A late tap for a missed record can land on the bridge behind it. Let go in
+ // time, and the bridge is still there for the press that was meant for it.
+ if(!ok&&s<holding.s+.12){
+  const n=holding;stopRise();holding=null;msg='别松手';sub='粉桥要按到尾';stamp=s;return
+ }
  judge(holding,ok?holding.q:0,Math.min(s,holding.end),ok?'':'松早了')
 }
 // Show the opening on a full run from the front page, not on every retry.

@@ -88,6 +88,7 @@ export function chart({easy=false,from=0,to=Infinity}={}){
  for(const n of notes){
   const i=2*Math.floor(n.b),first=+tune[i],second=+tune[i+1]
   last=n.tone=first===last?second:first
+  n.second=n.tone===first?second:first
  }
  return notes
 }

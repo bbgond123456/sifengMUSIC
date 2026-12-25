@@ -204,6 +204,19 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   return out
  })
  for(const [,speed,pose] of flight)assert.ok(speed<1.6&&pose<.05,'Flight is smooth '+JSON.stringify(flight))
+ // After a miss the next record is always there to be caught, even when the
+ // finger is so late that it lands on the bridge behind the missed one.
+ await finish();await go()
+ const back=await p.evaluate(()=>{
+  const out=[],at=b=>qa.notes.find(n=>n.b===b)
+  for(const [missed,next,late] of [[35,36,.3],[43,44,.36],[51,52,.28],[64,65,.24],[69,70,.32]]){
+   qa.step(at(missed).s+late);qa.down('a');qa.step(at(missed).s+late+.05);qa.release('a')
+   const n=at(next);qa.step(n.s);qa.down('a');const h=qa.dance(n.s+.05).height
+   qa.step(n.end+.001);qa.release('a');out.push([next,n.grade,h<.02,qa.read().strays])
+  }
+  return out
+ })
+ for(const [,grade,down,strays] of back)assert.ok((grade===1?down:grade===.65)&&!strays,'Back in after a miss '+JSON.stringify(back))
  // A consistently late run keeps the combo and proposes an offset.
  await finish();await go();await play(120);await finish()
  assert.equal(await p.textContent('h1'),'全连击')
