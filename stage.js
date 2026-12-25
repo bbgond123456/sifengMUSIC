@@ -24,7 +24,8 @@ export async function goldStage(renderer,actor){
  function portrait(end,split,seconds,crouch){
   scene.add(actor)
   actor.rotation.set(0,split?-.06:.13+.09*Math.sin(seconds),0)
-  const scale=split?257:end?163:256
+  // The dancer owns the results page. The score sits at his feet.
+  const scale=split?300:end?crouch?262:222:256
   actor.scale.setScalar(scale)
   actor.position.set(split?-12:10,640-(end?695:843)-(split?.78*scale:crouch?.50*scale:0),0)
   ear.visible=false

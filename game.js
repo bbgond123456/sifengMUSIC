@@ -138,7 +138,7 @@ function inputTime(event){
  return delay>0&&delay<=1000*queueSec+1e-5?now-delay/1000:now
 }
 const points=value=>String(value).padStart(6,'0')
-const epsilon=1e-8,launchPhase=.03
+const epsilon=1e-8
 // Perfect, Good and the earliest release. Beats are .46 s apart, so even the
 // easy windows of two neighbours never touch.
 let perfectSec,windowSec,releaseWindow
@@ -310,17 +310,15 @@ function drawTouches(sec){
  }
 }
 // Everything answers the press at once: sound, motor, light, and the dancer,
-// who is slammed onto the record if the hand was early. Nothing here may wait
-// for the beat, or be dropped because the speaker is slow.
+// who has been hanging over the record and is slammed onto it. Nothing here may
+// wait for the beat, or be dropped because the speaker is slow.
 function punch(n,input,release=false){
  const beat=n.b+(release?n.len:0),due=release?n.end:n.s
  const s=Math.max(input,time()),accent=release||weight(beat)>=.79
  const perfect=(n.grade??n.q)===1
  const strength=(release?1:Math.max(.74,Math.min(1,weight(beat)*1.1)))*(perfect?1:.8)
  const nextTime=n.len&&!release?n.end:notes[cursor+1]?.s??(due+1)
- const event={input,s,due,nextTime,from:danceTime(s),lead:Math.max(0,due-s),beat,bridge:!!n.len,release,perfect,strength,accent,late:s-due,
-  // The dancer may be off the ground already. Only the springs care.
-  departed:s-due>.22*(nextTime-due),
+ const height=land(beat,s),event={input,s,due,at:s+(height>.15?dropSec:0),height,beat,bridge:!!n.len,release,perfect,strength,accent,late:s-due,
   life:Math.min(.38,Math.max(.14,(nextTime-s)*.78))}
  pressAt=input
  bursts.push(event)
@@ -715,14 +713,12 @@ function record(n){
 // The jump that leaves each record. Four whole steps in a row share one
 // continuous phrase. Wide gaps turn into long, high leaps.
 function choreograph(){
- let gesture=0,wide=0
+ let wide=0
  for(const [i,a] of layout.entries()){
   const d=layout[i+1]
-  if(a.b%1)a.listen=18+(gesture++%2)
   if(!d||a.len)continue
   const span=d.b-a.b
-  if(span<.8)a.step={clip:7,lift:.26}
-  else if(span<1.2){
+  if(span<1.2){
    const clip=[0,1,2,8,0,3,9,10][floor(d.b)%8]
    a.step={clip,lift:clip===0?.87:clip===1?.94:clip===8?.66:.57}
   }else if(span<=2)a.step={clip:wide++%3===1?1:0,lift:span<1.8?1.12:1.24}
@@ -744,6 +740,8 @@ function setStage(){
   layout.push({b,len,mash,source})
   if(len)layout.push({b:b+len,tail:true,mash,source})
  })
+ for(const n of layout)n.s=toSec(n.b)
+ moves=[]
  choreograph()
  pads=layout.map((n,i)=>record(n))
 }
@@ -864,8 +862,8 @@ function jointsAt(f,inverse){
  }
  return jointFrames[f]
 }
-function traceLimbs(dance,cycle,sec,m,energy){
- const enabled=dance>=firstBeat&&dance<lastBeat+.85&&!reducedMotion.matches&&flash>0&&renderWidth>432
+function traceLimbs(b,cycle,sec,m,energy){
+ const enabled=b>=firstBeat&&b<lastBeat+.85&&!reducedMotion.matches&&flash>0&&renderWidth>432
  if(!enabled){
   // Without a trail the sparks still need to know where the hands are.
   actor.updateMatrixWorld(true)
@@ -880,12 +878,9 @@ function traceLimbs(dance,cycle,sec,m,energy){
  const inverse=actor.matrixWorld.clone().invert()
  const history=.54+.08*energy
  for(let j=0;j<=trailSteps;j++){
-  const beat=dance-j*history/trailSteps
-  const pose=motion(beat,cycle),f=pose.pose*60
+  const t=sec-j*history*.46/trailSteps,pose=body(t,cycle),f=pose.pose*60
   const first=jointsAt(floor(f),inverse),last=jointsAt(floor(f)+1,inverse)
-  const t=sec-(dance-beat)*(toSec(beat+1)-toSec(beat))
-  const e=contactAt(t)
-  pose.pos.y+=.018+(e?.departed?0:(1-pose.jump)*spring(e,t))
+  pose.pos.y+=.018+(1-pose.jump)*spring(contactAt(t),t)
   for(let i=0;i<ribbons.length;i++){
    const v=ribbons[i].path[j]
    v.lerpVectors(first[i],last[i],f-floor(f)).multiplyScalar(actor.scale.x).applyQuaternion(actor.quaternion)
@@ -897,7 +892,7 @@ function traceLimbs(dance,cycle,sec,m,energy){
  const merge=1-cl(ribbons[0].path[0].distanceTo(ribbons[1].path[0])/.37)
  ribbons.forEach(({path,mat,draw},i)=>{
   const length=path[0].distanceTo(path[6])+path[6].distanceTo(path[trailSteps])
-  const gain=smooth(length/.69)*smooth((dance-firstBeat)/.32)*min(1.4,1.76*flash)
+  const gain=smooth(length/.69)*smooth((b-firstBeat)/.32)*min(1.4,1.76*flash)
   mat.uniforms.gain.value=gain*(i<2?1.22-.44*merge:.62)
   draw(0,gain>.02?1:0,(q,t)=>{
    const j=Math.round(t*trailSteps),v=path[j]
@@ -1084,7 +1079,7 @@ function discPath(p,radius){
 }
 function impact(s,cycle){
  for(let p of bursts){
- const age=s-p.s;if(age<0||age>=p.life)continue
+ const age=s-p.at;if(age<0||age>=p.life)continue
  const v=padPos(p.beat,cycle,s)
  const [x,y]=screen(v),big=p.accent,k=age/p.life,h=Math.sqrt(k),amp=Math.min(1,p.life/.27)*(p.release?1.38:big?1.2:1)*(p.perfect?1:.78)*(.54+.77*flash)
  const c=p.bridge?'#ff88ba':'#ffda36'
@@ -1134,62 +1129,101 @@ function impact(s,cycle){
 // Poses describe the travel between contacts. Their first quarter accepts
 // weight. Rush through it, so the legs push while the body is leaving.
 const takeoff=u=>u<.09?.22*u/.09:.22+.78*(u-.09)/.91
-// Rise quickly, float at the top, then drop onto the beat.
-const float=t=>t<.46?1-(1-t/.46)**2:1-((t-.46)/.54)**2.7
-// Long leaps hold the split at the apex instead of playing it in slow motion.
-const split=u=>u<.4?.5*smooth((u-.08)/.32):u<.82?.5+.05*sin(PI*(u-.4)/.42):.5+.5*smooth((u-.82)/.18)
-function motion(b,cycle){
- const last=layout.at(-1)
- if(b<firstBeat-1)return {pos:loc(firstBeat-1-cycle),pose:5+smooth((b-firstBeat+5.8)/4.8),jump:0,angle:.08}
- if(b>=last.b){
-  if(practice>=0)return {pos:loc(last.b-cycle),pose:1+.18*sin(PI*cl((b-last.b)/.9)),jump:0,angle:.08}
-  const t=cl((b-last.b)/1.75),pos=loc(last.b-cycle)
-  pos.y+=2.45*smooth((t-.22)/.78)
-  pos.x+=.62*smooth((t-.15)/.7)
-  const curtain=combo===notes.length&&!strays
-  return {pos,pose:(curtain?13:6)+min(.75,t),jump:smooth(t),angle:.08}
- }
- const i=nodeAt(b),a=layout[i],d=layout[i+1],span=d.b-a.b,u=cl((b-a.b)/span)
- const launch=notes[a.source],run=launch?.streak||0
- // Long bridges repeat a two-beat turn. The final sample stays on its end pose.
- if(a.len){
-  const turns=a.mash?a.len:max(1,a.len/2),v=u*turns
-  return {pos:loc(b-cycle),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,angle:.08}
- }
- const ground=launchPhase
- const t=cl((u-ground)/(1-ground)),travel=.5*smooth(t)+.5*sin(PI*t/2),jump=float(t)
- let {clip,lift,hang}=a.step
- // Letting go of a bridge is a slingshot.
- if(a.tail&&launch?.grade)lift*=launch.mash?1.15+.045*min(10,launch.hits):1.18
- if(clip===10&&run>=3){clip=11;lift=.94}
- let pos=loc(a.b-cycle).lerp(loc(d.b-cycle),travel)
- const foot=pos.clone()
- // Blend in the earned extension only once the takeoff has been judged.
- const extension=run?smooth((b-toBeat(launch.at))/.3)*min(1,run/8):0
- pos.y+=jump*lift*(1+.21*extension)
- pos.x+=.075*jump
- // Keep an unbroken arm phrase over both half-beat jumps. The
- // first half gathers at the ear, the second flicks the hand overhead.
- const listen=span<.8?a.listen??d.listen:undefined
- return {pos,pose:listen!==undefined?listen+b-floor(a.b):clip+(hang?split(u):takeoff(u)),jump,foot,angle:.08}
+// ---- The body ----
+// The song moves the stage. The finger moves the dancer. He leaps, hangs over
+// the next record, and stays up there until it is pressed. Then he drops in
+// three frames, gives for two, and is off again. If the press never comes he
+// flies on to the following record without touching this one. Bridges are the
+// exception: he lands on a frenzy and leaves every bridge by himself.
+const dropSec=.045,dwellSec=.035
+let moves=[]
+function land(beat,s){
+ const from=phaseAt(s),i=layout.findIndex(n=>n.b===beat)
+ // A snapshot of a snapshot is only needed while that landing is under way.
+ if(s-from.t>dropSec+dwellSec)from.from=null
+ const height=body(s,toBeat(s)).height||0
+ // Off a bridge there is no fall to absorb, only the throw.
+ from.soft=height<=.15
+ // At the very end of a bridge he may have left already.
+ moves.push(from.i===i&&from.hit?{i,t:from.t,hit:true,from:null}:{i,t:s,hit:true,from});if(moves.length>12)moves.shift()
+ return height
 }
-// Only the choreography clock is bent. Song, input and timing rings never move.
-// The body obeys the finger: down onto the record within 25 ms, then straight
-// into the next leap. It never stops, and never waits for the beat. What an early press gains is spread over the flight, so the next
-// landing is still exactly on time.
-const slamSec=.025
-function danceTime(sec){
- const act=contactAt(sec)
- if(!act||reducedMotion.matches||sec>=act.nextTime)return sec
- // A late press finds the dancer in the air already.
- if(act.late>.035)return sec
- const ground=Math.max(act.due,act.from),slam=act.lead>0?slamSec:0,age=sec-act.s
- if(age<slam)return act.from+(ground-act.from)*age/slam
- return ground+(act.nextTime-ground)*(age-slam)/(act.nextTime-act.s-slam)
+// Which record he last left, when, and whether he touched it.
+function phaseAt(sec){
+ const r=moves.findLast(m=>m.t<=sec)
+ let i=r?r.i:0,t=r?r.t:layout[0].s,hit=true,from=r?r.from:null
+ for(let d;(d=layout[i+1]);){
+  const auto=d.tail||d.mash,limit=auto?d.s:d.s+windowSec
+  if(auto?sec<limit-epsilon:sec<=limit+epsilon)break
+  i++;t=limit;hit=!!auto;from=null
+ }
+ return {i,t,hit,from,sec}
+}
+function leapOf(i){
+ const a=layout[i],launch=notes[a.source],run=launch?.streak||0
+ let {clip,lift,hang}=a.step
+ lift=max(1.05,1.35*lift)*(1+.12*min(1,run/8))
+ // Letting go of a bridge is a slingshot.
+ if(a.tail&&launch?.grade)lift*=launch.mash?1.12+.035*min(10,launch.hits):1.14
+ if(clip===10&&run>=3)clip=11
+ // Stay clear of the banner that announces a frenzy.
+ return {clip,hang,lift:min(lift,layout[i+1]?.mash?1.35:hang?2.5:2.1)}
+}
+function body(sec,cycle){
+ const last=layout.at(-1)
+ if(sec<layout[0].s){const b=toBeat(sec);return {pos:loc(firstBeat-1-cycle),pose:5+smooth((b-firstBeat+5.8)/4.8),jump:0,height:0,beat:b,angle:.08}}
+ return settle(phaseAt(sec),cycle)
+}
+function settle(q,cycle){
+ const {i,t,hit,from,sec}=q,a=layout[i],d=layout[i+1],launch=notes[a.source]
+ const age=sec-t,drop=hit&&from?dropSec:0,go=t+drop+(drop&&!from.soft?dwellSec:0)
+ let m
+ if(!d){
+  // Curtain: one last leap, and he keeps rising.
+  const e=max(0,sec-go)/.46,pos=loc(a.b-cycle)
+  if(practice>=0)m={pos,pose:1+.18*sin(PI*cl(e/.9)),jump:0,height:0}
+  else{
+   const k=cl(e/1.75),curtain=combo===notes.length&&!strays
+   pos.y+=2.45*smooth((k-.22)/.78);pos.x+=.62*smooth((k-.15)/.7)
+   m={pos,pose:(curtain?13:6)+min(.75,k),jump:smooth(k),height:0}
+  }
+  m.beat=a.b+e
+ }else if(a.len){
+  // Long bridges repeat a two-beat turn. The final sample stays on its end pose.
+  const start=t+drop,u=cl((sec-start)/max(.05,d.s-start)),turns=a.mash?a.len:max(1,a.len/2),v=u*turns
+  m={pos:loc(a.b+a.len*u-cycle),pose:(launch?.double?12:4)+(u<1?v%1:1),jump:0,height:0,beat:a.b+a.len*u}
+  // A bridge that was not caught still takes his weight, but softly.
+  if(!hit){m.height=.9*leapOf(i-1).lift*(1-smooth(age/.22));m.pos.y+=m.height}
+ }else{
+  const {clip,lift,hang}=leapOf(i),tau=max(0,sec-go),length=max(.05,d.s-go),u=cl(tau/length)
+  // Up fast, then hang. The record arrives underneath well before the beat.
+  const rise=1-(1-min(1,tau/min(.27,.46*length)))**2.3,over=cl(u/.86)
+  let height=hit?lift*rise:.9*leapOf(i-1).lift*(1-smooth(u/.4))+lift*smooth(u/.4)
+  height*=1-.1*smooth((u-.6)/.4)
+  if(u>=1)height+=.025*sin((sec-d.s)*24)
+  // Nobody presses for a frenzy, so he comes down for it on his own.
+  if(d.mash)height*=1-cl((u-.8)/.2)**1.7
+  const pos=loc(a.b-cycle).lerp(loc(d.b-cycle),.5*smooth(over)+.5*sin(PI*over/2)),foot=pos.clone(),jump=cl(height/lift)
+  pos.y+=height;pos.x+=.075*jump
+  // Hold the open shape of the leap. Legs only gather once he drops.
+  const p=hang?(u<.3?.5*smooth(u/.3):.5+.04*sin(PI*(u-.3)/.7)):!hit?.36+.26*u:u<.09?.22*u/.09:.22+.4*(1-(1-(u-.09)/.91)**1.6)
+  m={pos,foot,pose:clip+p,jump,height,beat:a.b+(d.b-a.b)*u}
+ }
+ if(drop&&age<drop){
+  // From wherever he was, straight down onto the record under the finger.
+  const k=max(0,age/drop),w=settle(from,cycle),pad=loc(a.b-cycle),height=(w.height||0)*(1-k**1.25)
+  const ground=w.pos.clone();ground.y-=w.height||0
+  m.pos=ground.lerp(pad,k);m.foot=m.pos.clone();m.pos.y+=height
+  m.height=height;m.jump=w.jump*(1-k);m.beat=w.beat+(a.b-w.beat)*k
+  const clip=floor(min(w.pose,19.999))
+  m.pose=w.height>.15?w.pose+(clip+.97-w.pose)*k:w.pose
+ }
+ m.angle=.08
+ return m
 }
 function spring(event,sec){
  if(!event)return 0
- const age=sec-event.s
+ const age=sec-event.at
  if(age<0||age>=.185)return 0
  // A trampoline: down for a frame, then it throws.
  const press=1-smooth((age-.012)/.045)
@@ -1219,7 +1253,7 @@ function frame(sec,ms,previewAge){
  prologue.release()
  if(menu||end){portrait(end,ms);return}
  if(actor.parent!==S)S.add(actor)
- const b=toBeat(sec),dance=toBeat(danceTime(sec))
+ const b=toBeat(sec)
  // The stage and the camera run on song time and never stop or lurch.
  const cycle=min(lastBeat,max(firstBeat-1,b))
  const act=contactAt(sec),age=act?sec-act.s:100,hold=!!holding
@@ -1242,12 +1276,12 @@ function frame(sec,ms,previewAge){
  const energy=min(1,L.energy+(combo>=tiers[1]?.12:0))
  S.fog.color.set(0x401621).lerp(new T.Color(0x151d45),blue).lerp(new T.Color(0x681351),neon).lerp(new T.Color(0xa44420),sun).lerp(new T.Color(0xc98a5a),day).multiplyScalar(.25+.75*L.dim)
  brass.color.set(0x9e4918).lerp(new T.Color(0x478ce4),blue).lerp(new T.Color(0xe23284),neon).lerp(new T.Color(0xffbe44),sun+day)
- const m=motion(dance,cycle),landing=loc(0)
+ const m=body(sec,cycle),landing=loc(0)
  environment(b,cycle,power,now,energy,L)
  backdrop.update(b,cycle,still?0:flash*(.35+.65*energy),charge,act?.release?age:-1,L,still)
  // Aim through the landing area. Keep impact zoom small, particularly
  // for the two adjacent half-beats, so the next disc stays in view.
- const follow=reducedMotion.matches?0:m.jump*(L.out?1.5:1)
+ const follow=reducedMotion.matches?0:m.jump*(L.out?1.5:.6)
  const kick=haptics&&!reducedMotion.matches?power+.23*mid:0
  // One short counterstroke on the rebound, independent of frame rate.
  const rebound=kick&&age<.15?sin(TAU*age/.096)*Math.exp(-19*age)*kick:0
@@ -1279,13 +1313,15 @@ function frame(sec,ms,previewAge){
  const slip=cl((sec-missAt)/.205)
  const wobble=reducedMotion.matches?0:sin(TAU*slip)*(1-slip)**2
  actor.position.copy(m.pos)
- actor.position.y+=.018+(act?.departed?0:(1-m.jump)*spring(act,sec))
+ actor.position.y+=.018+(1-m.jump)*spring(act,sec)
  actor.rotation.set(0,m.angle+yaw-.19*wobble,.23*wobble)
  actor.scale.setScalar(1.11)
  // Knees give for a frame, then the body stretches into the leap. This happens
  // on every contact, however early or late the press was.
- if(act&&age<.3&&!reducedMotion.matches){
-  const squash=(act.release?.23:.17)*act.strength*Math.exp(-11*age)*cos(age*58)
+ const since=act?sec-act.at:9
+ if(since<0&&act.height>.15&&!reducedMotion.matches)actor.scale.y*=1.13
+ if(since>=0&&since<.3&&!reducedMotion.matches){
+  const squash=(act.release?.24:.25)*act.strength*Math.exp(-11*since)*cos(since*44)
   actor.scale.y*=1-squash;actor.scale.x*=1+.55*squash;actor.scale.z*=1+.55*squash
  }
  // Thrown down from the opening onto the first record.
@@ -1294,7 +1330,7 @@ function frame(sec,ms,previewAge){
  else if(landed<.5)actor.scale.y*=1-.30*Math.exp(-9*landed)*cos(landed*30)
  mixer.setTime(m.pose)
  shadow.position.copy(m.foot||m.pos);shadow.position.y+=.024;shadow.visible=true;shadow.material.opacity=.65*(1-m.jump)
- shadow.position.y+=act&&!act.departed?spring(act,sec):0
+ shadow.position.y+=act?spring(act,sec):0
  glow.position.copy(landing);glow.position.y+=.59;glow.position.z+=.58;glow.color.set(hold?pink:0xffc154)
  if(mash)glow.color.set(orange)
  glow.intensity=hold&&sec>=holding.s||mash?3.5+charge*6:hit*14*flash+energy*1.5+7*L.out
@@ -1352,7 +1388,7 @@ function frame(sec,ms,previewAge){
   band.material=own?own:d<-.24||n.b<target&&b>=n.b+.11?dim:n.b===next?.b||n.b===preview?rim:edge
   p.rotation.y=-.93*d+now*(1.4+2*pulse)
  }
- traceLimbs(dance,cycle,sec,m,energy)
+ traceLimbs(b,cycle,sec,m,energy)
  lightContact(act,sec)
  backdrop.prepare(R)
  R.render(S,cam)
@@ -1364,7 +1400,7 @@ function frame(sec,ms,previewAge){
  // Keep the upcoming vinyl legible through the previous impact,
  // especially when adjacent half-beats overlap.
  const pad=next&&padAt(target)
- if(!still&&dance>=firstBeat&&dance<lastBeat+.85){
+ if(!still&&b>=firstBeat&&b<lastBeat+.85){
   const face=screen(V(0,.08,0).applyMatrix4(skull.matrixWorld))
   const cue=pad&&target-b<1.7?screen(pad.p.position):null
   lightFX.play({sec,b,face,cue,energy,flash,hit,charge,elapsed,
@@ -1377,6 +1413,13 @@ function frame(sec,ms,previewAge){
   ctx.beginPath();ctx.rect(0,0,720,1280)
   discPath(pad.p.position,.68*pad.p.scale.x)
   ctx.clip('evenodd')
+ }
+ if(act&&act.height>.3&&!still&&sec-act.s<.2){
+  // A bolt of light from where he hung down to the record.
+  const k=(sec-act.s)/.2,foot=loc(act.beat-cycle),[x0,y0]=screen(foot),[,top]=screen(V(foot.x,foot.y+act.height+1.1,foot.z)),w=(62+34*act.strength)*(1-k)
+  const g=ctx.createLinearGradient(0,top,0,y0);g.addColorStop(0,'#ffd45a00');g.addColorStop(.6,'#ffd45a90');g.addColorStop(1,'#fffbe6')
+  ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=min(1,.35+flash)*(1-k)**1.3;ctx.fillStyle=g
+  ctx.beginPath();ctx.moveTo(x0-w*.35,top);ctx.lineTo(x0+w*.35,top);ctx.lineTo(x0+w,y0);ctx.lineTo(x0-w,y0);ctx.fill();ctx.restore()
  }
  impact(sec,cycle);drawTouches(sec)
  ctx.restore()
@@ -1432,7 +1475,7 @@ function frame(sec,ms,previewAge){
    ctx.strokeStyle=white;ctx.lineWidth=5;ctx.stroke()
    if(!busy&&Math.abs(next.s-sec)<=windowSec)drawGlow(x,y,r*1.3,c,.58,.43)
    ctx.restore()
-   if(next.mash){if(!busy)text('狂点',x,bottom+32,32,white)}
+   if(next.mash);
    else if(next.len&&!hold)text(next.len===1?'短桥':next.len>2?'超长桥':'长桥',x,bottom+30,28,white)
 
    if(!busy&&d>0){
@@ -1464,9 +1507,9 @@ function frame(sec,ms,previewAge){
   }
   ctx.restore()
   if(mash.hits){
-   ctx.save();ctx.translate(548,560);ctx.rotate(-.1);const size=118+min(12,mash.hits)*5+54*pop
+   ctx.save();ctx.translate(560,600);ctx.rotate(-.1);const size=124+min(12,mash.hits)*5+54*pop
    ctx.font='italic 1000 '+size+'px Arial,sans-serif';ctx.textAlign='center';ctx.lineJoin='round';ctx.lineWidth=20;ctx.strokeStyle='#1b0716';ctx.strokeText(mash.hits,0,0);ctx.fillStyle=tint;ctx.fillText(mash.hits,0,0)
-   ctx.restore();text(load>=1?'连击':'再来 '+(mash.need-mash.hits)+' 下',548,612,30,white)
+   ctx.restore();text(load>=1?'连击':'再来 '+(mash.need-mash.hits)+' 下',560,652,30,white)
   }
  }
  if(boom&&sec>=boom.s&&sec-boom.s<1){
@@ -1520,12 +1563,18 @@ function frame(sec,ms,previewAge){
   text(msg,190,labelY,46+18*hit,!combo?'#ff7974':day>.5?white:lime);if(sub&&sub!=='正中')text(sub,190,labelY+40,27);ctx.restore()
  }
  if(mash||soon<2.6){
-  // Announced two beats ahead, in one place, as big as anything on screen.
-  const beat=still?0:(1-(b-floor(b)))**2,w=590+26*beat,y=1186,left=mash?cl((mash.end-sec)/(mash.end-mash.s)):cl(soon/2)
-  ctx.save();ctx.globalAlpha=mash?1:cl((2.6-soon)*3);ctx.translate(360,y);ctx.transform(1,0,-.16,1,0,0)
-  ctx.fillStyle='#1b0716';ctx.fillRect(-w/2-8,-58,w+16,112);ctx.fillStyle=mash?orange:'#8a3d08';ctx.fillRect(-w/2,-50,w,96)
-  ctx.fillStyle='#ffe041';ctx.fillRect(-w/2,36,w*left,10);ctx.restore()
-  text(mash?'狂点！点越多越炸':'准备狂点　'+max(1,Math.ceil(soon-.02)),360,y+17,mash?50+7*beat:46,white)
+  // Announced two beats ahead, right above the dancer where the eyes already
+  // are, and once more on the record that starts it.
+  const beat=still?0:(1-(b-floor(b)))**2,left=mash?cl((mash.end-sec)/(mash.end-mash.s)):cl(soon/2)
+  const enter=mash||still?1:1-(1-cl((2.6-soon)*2.6))**3,k=mash?1+.07*beat:1+.05*beat
+  ctx.save();ctx.translate(360-760*(1-enter),228);ctx.rotate(-.045);ctx.transform(1,0,-.16,1,0,0);ctx.scale(k,k)
+  ctx.fillStyle='#1b0716';ctx.fillRect(-322,-66,644,142);ctx.fillStyle=mash?'#ff7a12':'#ffe041';ctx.fillRect(-312,-56,624,122)
+  ctx.fillStyle=mash?'#ffe041':'#ff5a1f';ctx.fillRect(-312,52,624*left,14)
+  ctx.font='700 '+(mash?92:76)+'px Poster,"Microsoft YaHei",sans-serif';ctx.textAlign='center';ctx.lineJoin='round'
+  ctx.lineWidth=16;ctx.strokeStyle='#1b0716';const label=mash?'狂点！！':'准备狂点 '+max(1,Math.ceil(soon-.02))
+  if(mash)ctx.strokeText(label,0,34);ctx.fillStyle=mash?white:'#1b0716';ctx.fillText(label,0,mash?34:28);ctx.restore()
+  const spot=screen(mash?landing:padAt(next.b).p.position)
+  ctx.save();ctx.globalAlpha=mash?1:enter;text('狂点',spot[0],min(1180,spot[1]+118),48+12*beat,mash?white:'#ffe041');ctx.restore()
  } else if(!hold&&next&&next.b-b<1.68&&next.b>b){
   const line=1206
   if(next.mash);
@@ -1599,9 +1648,9 @@ function tick(ms){
  requestAnimationFrame(tick)
 }
 let manual=false
-if(location.hash.startsWith('#qa'))window.qa={opening:()=>start(true),shown:()=>shown,read:()=>({state,opening,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const b=toBeat(danceTime(s)),m=motion(b,min(lastBeat,max(firstBeat-1,toBeat(s))))
+if(location.hash.startsWith('#qa'))window.qa={opening:()=>start(true),shown:()=>shown,read:()=>({state,opening,combo,streak,score,earned,strays,cursor,notes:notes.length,acc:accuracy(),audio:buffer?.duration,holding:!!holding,releaseReady:!!holding&&canRelease(holding,time()),renderWidth,draw:R.info.render.calls,impactVisible:pulseMesh.visible,tier:award.tier(),section:state==='play'?sectionAt(max(0,toBeat(time()))):-1,handFX:lightFX.read(),backdrop:backdrop.read(),range:[firstBeat,lastBeat,startAt,limit]}),sections,dance:s=>{const m=body(s,min(lastBeat,max(firstBeat-1,toBeat(s))))
   const event=contactAt(s)
-  return {b,pose:m.pose,jump:m.jump,contact:event?.beat,departed:event?.departed,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
+  return {b:m.beat,pose:m.pose,jump:m.jump,height:m.height,contact:event?.beat,life:event?.life,compression:spring(event,s)}},get notes(){return notes},time,down,release,advance,
  toSec,toBeat,step:s=>{manual=true;clockOverride=s;if(state==='play')advance(s)},seek:s=>{window.qa.step(s);frame(s,s*1000)},render:s=>frame(s,s*1000)}
 prime()
 requestAnimationFrame(tick)

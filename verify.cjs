@@ -63,13 +63,15 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   for(const n of qa.notes){
    for(let k=1;k<8;k++)visit(n.s-.03*k)
    box=null;qa.seek(n.s-.09);if(box)out.rings.push([n.b,...box])
-   qa.step(n.s);out.contact.push(visit(n.s).jump)
+   qa.step(n.s);const above=visit(n.s).height
    if(n.mash){
+    out.contact.push([n.b,above<1e-6])
     for(let i=0;i<n.need;i++){qa.step(n.s+i*.15);qa.down('a');qa.release('a')}
     for(let k=1;k<16;k++)visit(n.s+(n.end-n.s)*k/16)
     qa.seek(n.end+.001);continue
    }
-   qa.down('a')
+   // He hangs over the record until it is pressed, and is on it 60 ms later.
+   qa.down('a');out.contact.push([n.b,above>.7&&visit(n.s+.06).height<1e-6])
    if(n.len)for(let k=1;k<8;k++)visit(n.s+(n.end-n.s)*k/8)
    for(let k=1;k<n.len;k++)qa.step(qa.toSec(n.b+k)+.01)
    qa.step(n.end+.001);qa.release('a')
@@ -77,7 +79,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   return out
  })
  assert.equal(run.bad,0,'Pose out of range')
- assert.ok(run.contact.every(j=>Math.abs(j)<1e-6),'Dancer airborne on a beat')
+ assert.deepEqual(run.contact.filter(([,ok])=>!ok),[],'Hang until the press, then land')
  assert.equal(run.rings.length,full.length,'Every note shows its ring')
  // During a frenzy the ring only marks the far end; the banner carries the cue.
  const tight=run.rings.filter(([beat,l,r,t,b])=>!full.some(n=>n.mash&&n.b===beat)&&(l<8||r>712||t<130||b>1190))
@@ -134,6 +136,10 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
  await p.keyboard.down('KeyF');assert.equal((await read()).state,'play')
  await p.evaluate(()=>qa.step(qa.notes.find(n=>n.len===4&&!n.mash).end-.1))
  await p.keyboard.up('KeyF');assert.equal((await read()).combo,1)
+ // ---- Without a press he never touches the record, and flies on ----
+ await finish();await go()
+ const missed=await p.evaluate(()=>{const [,a,b]=qa.notes;let low=9;for(let t=a.s-.3;t<b.s;t+=.02){qa.step(t);low=Math.min(low,qa.dance(t).height)}return [a.grade,low>.7]})
+ assert.deepEqual(missed,[0,true],'A miss stays in the air')
  // ---- The charge ----
  await finish();await go()
  const moves=await p.evaluate(()=>{
@@ -159,7 +165,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   const out=[-.15,-.08,0,.08,.15].map((late,i)=>{
    const n=qa.notes.filter(n=>!n.len)[8+3*i];qa.step(n.s-.2);heard.length=pulses.length=0
    qa.step(n.s+late);qa.down('a');qa.release('a')
-   const landed={jump:Math.min(...Array.from({length:31},(_,ms)=>qa.dance(n.s+late+ms/1000).jump))}
+   const landed={jump:Math.min(...Array.from({length:61},(_,ms)=>qa.dance(n.s+late+ms/1000).jump))}
    return [heard.length>0&&heard[0]===0,pulses.length,late>0||landed.jump<.02,qa.read().state]
   })
   AudioBufferSourceNode.prototype.start=start
@@ -182,7 +188,7 @@ const launch=require('./check/browser.cjs'),assert=require('node:assert/strict')
   }
   return [n.grade,off,back]
  }))
- for(const [grade,off,back] of leaps)assert.ok(grade&&off&&off<85&&!back,'Takeoff '+JSON.stringify(leaps))
+ for(const [grade,off,back] of leaps)assert.ok(grade&&off&&off<115&&!back,'Takeoff '+JSON.stringify(leaps))
  // A consistently late run keeps the combo and proposes an offset.
  await finish();await go();await play(120);await finish()
  assert.equal(await p.textContent('h1'),'全连击')
